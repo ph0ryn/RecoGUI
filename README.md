@@ -114,5 +114,6 @@ Release CI omits Rust dependency caching because it runs only on version tags, w
 - [Requirements](docs/requirements.md)
 - [Application design](docs/application-design.md)
 - [Validation](docs/validation.md)
+- [Runtime performance measurements](docs/performance.md)
 
 The original Reco repository is not modified by this project.

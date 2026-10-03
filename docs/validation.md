@@ -84,6 +84,19 @@ unload、reload、shutdown、engine 破棄後に子プロセスが残らない�
 同じ環境変数で `cargo test --manifest-path src-tauri/Cargo.toml queued_file_reaches_persisted_transcript_with_native_asr -- --ignored --nocapture`
 を実行すると、一時 DB と実ファイルを使い、queue から履歴の確定 segment まで確認できる。
 
+## パフォーマンスの再計測
+
+モデルを維持した性能改善は、[計測結果と制約](performance.md)に従って比較する。
+フロントエンドの描画時間、native前処理の処理時間・CPU使用、実モデルの認識時間を分けて扱う。
+benchmarkの実行は通常のテストgateに含めず、変更前後で同じ入力と実行条件を使用する。
+
+```sh
+pnpm exec vitest bench --run src/App.bench.tsx src/sessionState.bench.ts --maxWorkers 1
+cargo run --manifest-path src-tauri/Cargo.toml --locked --release \
+  --target aarch64-apple-darwin --example runtime-performance -- \
+  --vad-frames 8192 --wav /path/to/input.wav
+```
+
 ## ApplicationCore と lifecycle
 
 - start/pause/resume/stop、queue auto advance、model select、Export、close、sleep を同時実行し、actor の直列化と active slot 一件を確認する。
