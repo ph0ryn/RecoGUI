@@ -63,6 +63,13 @@ function mergeSegments(
   current: TranscriptSegment[],
   incoming: TranscriptSegment[],
 ): TranscriptSegment[] {
+  if (
+    incoming.length === 1 &&
+    (current.length === 0 || incoming[0].sequence > current[current.length - 1].sequence)
+  ) {
+    return [...current, incoming[0]];
+  }
+
   const bySequence = new Map(current.map((segment) => [segment.sequence, segment]));
 
   for (const segment of incoming) {

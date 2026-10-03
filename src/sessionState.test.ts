@@ -61,6 +61,59 @@ function receipt(overrides: Partial<PersistedSegmentReceipt> = {}): PersistedSeg
 }
 
 describe("sessionStateReducer", () => {
+  it("appends a contiguous persisted segment at the end", () => {
+    let state = sessionStateReducer(initialSessionState, {
+      sessions: [detail({ rowVersion: "1", segments: [segment(1), segment(2)] })],
+      type: "bootstrap",
+    });
+
+    state = sessionStateReducer(state, {
+      receipt: receipt({
+        rowVersion: "2",
+        segment: segment(3),
+        totalSegments: 3,
+      }),
+      type: "segmentPersisted",
+    });
+
+    expect(state.sessionsById["session-1"]!.segments).toEqual([segment(1), segment(2), segment(3)]);
+    expect(state.sessionsById["session-1"]!.rowVersion).toBe("2");
+  });
+
+  it("appends a stale receipt without changing newer session metadata", () => {
+    let state = sessionStateReducer(initialSessionState, {
+      sessions: [
+        detail({
+          characterCount: 20,
+          durationMs: 20_000,
+          rowVersion: "5",
+          segmentCount: 2,
+          segments: [segment(1), segment(2)],
+        }),
+      ],
+      type: "bootstrap",
+    });
+
+    state = sessionStateReducer(state, {
+      receipt: receipt({
+        characters: 30,
+        mediaDurationMs: 30_000,
+        rowVersion: "4",
+        segment: segment(3),
+        totalSegments: 3,
+      }),
+      type: "segmentPersisted",
+    });
+
+    expect(state.sessionsById["session-1"]).toMatchObject({
+      characterCount: 20,
+      durationMs: 20_000,
+      rowVersion: "5",
+      segmentCount: 2,
+      segments: [segment(1), segment(2), segment(3)],
+    });
+  });
+
   it("upserts duplicate and out-of-order segments by sequence", () => {
     let state = sessionStateReducer(initialSessionState, {
       sessions: [detail({ segments: [] })],
