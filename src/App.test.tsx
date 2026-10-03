@@ -360,6 +360,48 @@ describe("RecoGUI", () => {
     expect(screen.getByText("4セグメント")).toBeInTheDocument();
   });
 
+  it("updates transcript search and new segments after an unrelated queue update", async () => {
+    await renderLoadedApp();
+    bridgeMocks.eventHandler?.({
+      queue: { autoAdvanceEnabled: false, items: [], revision: "1" },
+      sequence: "1",
+      type: "queue.changed",
+    });
+    fireEvent.change(screen.getByRole("searchbox", { name: "この文字起こし内を検索" }), {
+      target: { value: "検索対象" },
+    });
+    expect(await screen.findByText("一致する発言はありません")).toBeInTheDocument();
+
+    bridgeMocks.eventHandler?.({
+      receipt: {
+        characters: 242,
+        mediaDurationMs: 92_000,
+        recognizedSegments: 4,
+        rowVersion: "6",
+        segment: {
+          endMs: 92_000,
+          id: "search-segment",
+          language: "Japanese",
+          sequence: 4,
+          startMs: 88_000,
+          text: "検索対象の新しい発言",
+        },
+        sessionId: "session-live",
+        totalSegments: 4,
+      },
+      sequence: "2",
+      type: "segment.committed",
+    });
+
+    expect(await screen.findByText("検索対象", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.getByText("1件の一致")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "この文字起こし内を検索" }), {
+      target: { value: "" },
+    });
+    expect(await screen.findByText("検索対象の新しい発言")).toBeInTheDocument();
+    expect(document.querySelectorAll(".transcript .segment")).toHaveLength(4);
+  });
+
   it("shows file transcription progress in the session metadata", async () => {
     bridgeMocks.getSnapshot.mockResolvedValue({
       ...structuredClone(mockSnapshot),

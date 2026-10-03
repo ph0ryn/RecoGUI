@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  memo,
   useEffect,
   useMemo,
   useReducer,
@@ -31,6 +32,7 @@ import type {
   ModelState,
   QueueSnapshot,
   SessionStatus,
+  TranscriptSegment,
   QueueItem,
 } from "./types";
 
@@ -231,9 +233,13 @@ function App() {
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const dialogInvokerRef = useRef<HTMLElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement>(null);
-  const sessions = sessionState.orderedSessionIds
-    .map((id) => sessionState.sessionsById[id])
-    .filter((session): session is SessionEntity => session !== undefined);
+  const sessions = useMemo(
+    () =>
+      sessionState.orderedSessionIds
+        .map((id) => sessionState.sessionsById[id])
+        .filter((session): session is SessionEntity => session !== undefined),
+    [sessionState.orderedSessionIds, sessionState.sessionsById],
+  );
   const { activeSessionId } = sessionState;
 
   useEffect(() => {
@@ -1775,7 +1781,7 @@ interface TranscriptProps {
   onAutoFollowChange: (value: boolean) => void;
 }
 
-function Transcript({
+function TranscriptContent({
   autoFollow,
   detailQuery,
   onAutoFollowChange,
@@ -1783,9 +1789,11 @@ function Transcript({
   session,
 }: TranscriptProps) {
   const normalizedQuery = detailQuery.trim().toLocaleLowerCase("ja-JP");
-  const segments = session.segments.filter(({ text }) =>
-    text.toLocaleLowerCase("ja-JP").includes(normalizedQuery),
-  );
+  const segments = normalizedQuery
+    ? session.segments.filter(({ text }) =>
+        text.toLocaleLowerCase("ja-JP").includes(normalizedQuery),
+      )
+    : session.segments;
 
   function handleScroll(): void {
     const element = scrollRef.current;
@@ -1815,12 +1823,7 @@ function Transcript({
         {detailQuery && <p className="search-summary">{segments.length}件の一致</p>}
         {segments.length ? (
           segments.map((segment) => (
-            <section className="segment" id={`segment-${segment.id}`} key={segment.id}>
-              <time dateTime={`PT${Math.floor(segment.startMs / 1_000)}S`}>
-                {formatTimestamp(segment.startMs)}
-              </time>
-              <p>{highlightText(segment.text, detailQuery)}</p>
-            </section>
+            <TranscriptSegmentView key={segment.id} query={detailQuery} segment={segment} />
           ))
         ) : (
           <div className="empty-transcript">
@@ -1853,6 +1856,21 @@ function Transcript({
     </div>
   );
 }
+
+const Transcript = memo(TranscriptContent);
+
+const TranscriptSegmentView = memo(
+  ({ query, segment }: { query: string; segment: TranscriptSegment }) => {
+    return (
+      <section className="segment" id={`segment-${segment.id}`}>
+        <time dateTime={`PT${Math.floor(segment.startMs / 1_000)}S`}>
+          {formatTimestamp(segment.startMs)}
+        </time>
+        <p>{highlightText(segment.text, query)}</p>
+      </section>
+    );
+  },
+);
 
 function highlightText(text: string, query: string): React.ReactNode {
   const normalized = query.trim();
