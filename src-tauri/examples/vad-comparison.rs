@@ -53,7 +53,7 @@ fn main() {
     }
 }
 
-fn protect_input(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn reject_same_file(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let input = input.canonicalize()?;
     let output = match output.canonicalize() {
         Ok(output) => output,
@@ -69,7 +69,7 @@ fn protect_input(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::
         same_file || (input.dev(), input.ino()) == (output.dev(), output.ino())
     };
     if same_file {
-        return Err("output must not overwrite input audio".into());
+        return Err("output files must be distinct from the input and each other".into());
     }
     Ok(())
 }
@@ -84,11 +84,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let report_path = Path::new(&args[1]);
     let input_path = Path::new(&args[0]);
-    protect_input(input_path, report_path)?;
+    reject_same_file(input_path, report_path)?;
     let recorded: Option<Vec<f32>> = args
         .get(2)
         .filter(|value| *value != "-")
         .map(|path| -> Result<_, Box<dyn std::error::Error>> {
+            reject_same_file(Path::new(path), report_path)?;
             Ok(serde_json::from_reader(File::open(path)?)?)
         })
         .transpose()?;
@@ -104,7 +105,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if pcm_path == report_path {
             return Err("report path must differ from the companion .f32 path".into());
         }
-        protect_input(input_path, &pcm_path)?;
+        reject_same_file(input_path, &pcm_path)?;
+        if report_path.try_exists()? {
+            reject_same_file(report_path, &pcm_path)?;
+        }
     }
     let mut config = VadConfig::default();
     if let Some(value) = args.get(3) {
