@@ -74,6 +74,17 @@ fn reject_same_file(input: &Path, output: &Path) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+fn reject_output_symlink(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    match path.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err("output path must not be a symbolic link".into())
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     if !(2..=6).contains(&args.len()) {
@@ -84,6 +95,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let report_path = Path::new(&args[1]);
     let input_path = Path::new(&args[0]);
+    reject_output_symlink(report_path)?;
     reject_same_file(input_path, report_path)?;
     let recorded: Option<Vec<f32>> = args
         .get(2)
@@ -102,9 +114,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if recorded.is_none() {
         let pcm_path = report_path.with_extension("f32");
-        if pcm_path == report_path {
+        if report_path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("f32"))
+        {
             return Err("report path must differ from the companion .f32 path".into());
         }
+        reject_output_symlink(&pcm_path)?;
         reject_same_file(input_path, &pcm_path)?;
         if report_path.try_exists()? {
             reject_same_file(report_path, &pcm_path)?;
