@@ -8,15 +8,38 @@ use std::{
 };
 
 use reco_gui_lib::application_core::{
-    domain::{AudioFrame, NORMALIZED_SAMPLE_RATE, SplitReason, VAD_FRAME_SAMPLES},
+    domain::{
+        ASR_CHUNK_SAMPLES, AudioFrame, NORMALIZED_SAMPLE_RATE, SplitReason, VAD_FRAME_SAMPLES,
+    },
     error::CoreError,
     media::NormalizedFileDecoder,
-    vad::{ProbabilityModel, SileroOnnx, VadConfig, VadSegmenter},
+    vad::{AsrSegmenter, ProbabilityModel, SileroOnnx, SpeechSegment, VadConfig, VadSegmenter},
 };
 use serde::Serialize;
 
 struct CapturedModel<'a> {
     probability: &'a std::cell::Cell<f32>,
+}
+
+enum Segmenter<'a> {
+    Native(VadSegmenter<CapturedModel<'a>>),
+    Asr(AsrSegmenter<CapturedModel<'a>>),
+}
+
+impl Segmenter<'_> {
+    fn process_frame(&mut self, frame: AudioFrame) -> Result<Vec<SpeechSegment>, CoreError> {
+        match self {
+            Self::Native(segmenter) => segmenter.process_frame(frame),
+            Self::Asr(segmenter) => segmenter.process_frame(frame),
+        }
+    }
+
+    fn flush(&mut self) -> Result<Vec<SpeechSegment>, CoreError> {
+        match self {
+            Self::Native(segmenter) => Ok(segmenter.flush(true)),
+            Self::Asr(segmenter) => segmenter.flush(true),
+        }
+    }
 }
 
 impl ProbabilityModel for CapturedModel<'_> {
@@ -42,6 +65,7 @@ struct Report {
     model_processing_ms: f64,
     segmentation_ms: f64,
     config: VadConfig,
+    asr_chunk_samples: Option<usize>,
     probabilities: Vec<f32>,
     segments: Vec<Segment>,
 }
@@ -87,12 +111,17 @@ fn reject_output_symlink(path: &Path) -> Result<(), Box<dyn std::error::Error>> 
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    if !(2..=6).contains(&args.len()) {
+    if !(2..=7).contains(&args.len()) {
         return Err(
-            "usage: vad-comparison INPUT REPORT [PROBABILITIES_JSON|-] [SILENCE_MS] [TARGET_MS] [MAX_MS]"
+            "usage: vad-comparison INPUT REPORT [PROBABILITIES_JSON|-] [SILENCE_MS] [TARGET_MS] [MAX_MS] [native|asr]"
                 .into(),
         );
     }
+    let group_for_asr = match args.get(6).map(String::as_str) {
+        None | Some("native") => false,
+        Some("asr") => true,
+        Some(_) => return Err("segmentation mode must be native or asr".into()),
+    };
     let report_path = Path::new(&args[1]);
     let input_path = Path::new(&args[0]);
     reject_output_symlink(report_path)?;
@@ -157,12 +186,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let probability = std::cell::Cell::new(0.0);
-    let mut segmenter = VadSegmenter::new(
-        CapturedModel {
-            probability: &probability,
-        },
-        config,
-    )?;
+    let captured = CapturedModel {
+        probability: &probability,
+    };
+    let mut segmenter = if group_for_asr {
+        Segmenter::Asr(AsrSegmenter::new(captured, config)?)
+    } else {
+        Segmenter::Native(VadSegmenter::new(captured, config)?)
+    };
     let mut decoder = NormalizedFileDecoder::open(input_path, None, 0)?;
     let mut report = Report {
         sample_rate: NORMALIZED_SAMPLE_RATE,
@@ -171,6 +202,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         model_processing_ms: 0.0,
         segmentation_ms: 0.0,
         config,
+        asr_chunk_samples: group_for_asr.then_some(ASR_CHUNK_SAMPLES),
         probabilities: Vec::new(),
         segments: Vec::new(),
     };
@@ -221,7 +253,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("too many probabilities".into());
     }
-    for segment in segmenter.flush(true) {
+    for segment in segmenter.flush()? {
         report.segments.push(Segment {
             start_sample: segment.start_sample,
             end_sample: segment.end_sample(),
