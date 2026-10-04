@@ -2511,6 +2511,131 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[ignore = "requires a cached GGUF, the HTTP server fixture, and a speech WAV shorter than 30 seconds"]
+    async fn queued_short_utterances_reach_one_contiguous_asr_request_and_saved_segment() {
+        use crate::application_core::{
+            media::NormalizedFileDecoder,
+            vad::{SileroOnnx, VadConfig, VadSegmenter},
+        };
+        use base64::Engine;
+
+        let audio_path = PathBuf::from(std::env::var("RECOGUI_TEST_AUDIO").unwrap());
+        let log_path = PathBuf::from(std::env::var("RECOGUI_FIXTURE_LOG").unwrap());
+        let vad_asset = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx");
+        let mut decoder = NormalizedFileDecoder::open(&audio_path, None, 0).unwrap();
+        let mut vad =
+            VadSegmenter::new(SileroOnnx::load(&vad_asset).unwrap(), VadConfig::default()).unwrap();
+        let mut pcm = Vec::new();
+        let mut utterances = Vec::new();
+        while let Some(frame) = decoder.next_frame().unwrap() {
+            pcm.extend_from_slice(&frame.samples);
+            utterances.extend(vad.process_frame(frame).unwrap());
+        }
+        utterances.extend(vad.flush(true));
+        assert!(
+            utterances.len() >= 2,
+            "input must contain separate VAD utterances"
+        );
+        let start = utterances.first().unwrap().start_sample;
+        let end = utterances.last().unwrap().end_sample();
+        assert!(end - start < 30 * 16_000, "input must fit one ASR request");
+
+        let temporary = tempfile::tempdir().unwrap();
+        let core = ApplicationCore::start(
+            ApplicationCoreConfig {
+                database_path: temporary.path().join("reco.sqlite3"),
+                vad_asset,
+            },
+            Arc::new(NoopEventSink),
+        )
+        .await
+        .unwrap();
+        core.model_list().await.unwrap();
+        core.model_select(api::ModelReference {
+            repo_id: std::env::var("RECOGUI_TEST_MODEL_REPO").unwrap(),
+            revision: std::env::var("RECOGUI_TEST_MODEL_REVISION").unwrap(),
+            file_name: Some(std::env::var("RECOGUI_TEST_MODEL_FILE").unwrap()),
+        })
+        .await
+        .unwrap();
+        core.enqueue_files(vec![audio_path], None).await.unwrap();
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            loop {
+                let history = core
+                    .history(api::HistoryQuery {
+                        cursor: None,
+                        query: None,
+                        statuses: vec![],
+                        input_kinds: vec![],
+                        sort: api::HistorySort::Newest,
+                        limit: 10,
+                    })
+                    .await
+                    .unwrap();
+                if let Some(session) = history.items.into_iter().next()
+                    && matches!(
+                        session.status,
+                        api::SessionStatus::Completed | api::SessionStatus::Failed
+                    )
+                {
+                    break session;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("file transcription did not finish");
+        let detail = core
+            .history_get(api::HistoryDetailQuery {
+                session_id: completed.id,
+                segment_offset: 0,
+                segment_limit: 100,
+                expected_row_version: None,
+            })
+            .await
+            .unwrap();
+        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        assert!(matches!(completed.status, api::SessionStatus::Completed));
+        assert_eq!(
+            detail.segments.len(),
+            1,
+            "short utterances must share one saved segment"
+        );
+        assert_eq!(detail.segments[0].start_ms, start as f64 / 16.0);
+        assert_eq!(detail.segments[0].end_ms, end as f64 / 16.0);
+
+        let records: Vec<serde_json::Value> = std::fs::read_to_string(log_path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let requests: Vec<_> = records
+            .iter()
+            .filter(|row| row["event"] == "completion")
+            .collect();
+        assert_eq!(
+            requests.len(),
+            1,
+            "short utterances must share one HTTP request"
+        );
+        let encoded = requests[0]["value"]["prompt"]["multimodal_data"][0]
+            .as_str()
+            .unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(wav.spec().sample_rate, 16_000);
+        assert_eq!(wav.spec().channels, 1);
+        let actual: Vec<f32> = wav.samples::<f32>().map(Result::unwrap).collect();
+        assert_eq!(
+            actual,
+            pcm[start as usize..end as usize],
+            "ASR must receive the original PCM including gaps"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     #[ignore = "requires a cached Qwen3-ASR model and a Japanese speech WAV"]
     async fn queued_file_reaches_persisted_transcript_with_native_asr() {
         let repo_id = std::env::var("RECOGUI_TEST_MODEL_REPO").unwrap();
