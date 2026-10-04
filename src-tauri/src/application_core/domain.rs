@@ -4,6 +4,7 @@ use serde_json::Value;
 use super::error::CoreError;
 
 pub const NORMALIZED_SAMPLE_RATE: u32 = 16_000;
+pub const ASR_CHUNK_SAMPLES: usize = 30 * NORMALIZED_SAMPLE_RATE as usize;
 pub const VAD_FRAME_SAMPLES: usize = 512;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]

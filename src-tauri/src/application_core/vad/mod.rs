@@ -1,6 +1,8 @@
+mod asr_segmenter;
 mod segmenter;
 mod silero;
 
+pub use asr_segmenter::AsrSegmenter;
 pub use segmenter::{ProbabilityModel, SpeechSegment, VadConfig, VadSegmenter};
 pub use silero::{SILERO_VAD_SHA256, SileroOnnx, validate_silero_asset};
 

@@ -1,5 +1,6 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
+import { setTimeout } from "node:timers/promises";
 
 const args = process.argv.slice(2);
 const argument = (name) => args[args.indexOf(name) + 1];
@@ -79,6 +80,12 @@ const server = createServer(async (request, response) => {
 
   if (scenario === "blocked") {
     return;
+  }
+
+  if (scenario === "gated") {
+    while (!existsSync(process.env.RECOGUI_FIXTURE_RELEASE)) {
+      await setTimeout(10);
+    }
   }
 
   let content = "language Japanese<asr_text>これはテストです。<|im_end|>";

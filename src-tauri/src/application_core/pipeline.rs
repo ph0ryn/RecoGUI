@@ -8,7 +8,7 @@ use crate::{
         domain::{AudioFrame, LifecycleStopReason, NORMALIZED_SAMPLE_RATE},
         error::CoreError,
         media::{FileIdentity, NormalizedFileDecoder},
-        vad::{SileroOnnx, SpeechSegment, VadConfig, VadSegmenter},
+        vad::{AsrSegmenter, SileroOnnx, SpeechSegment, VadConfig, VadSegmenter},
         worker::{
             AsrEngine, SegmentTranscribeRequest, SegmentTranscriptionResult,
             WorkerTranscriptionConfig,
@@ -322,7 +322,7 @@ fn cancel_reserved_source(spec: &PipelineSpec, audio: &AudioCaptureManager) {
 }
 
 enum PreparedSource {
-    File(Box<NormalizedFileDecoder>, Box<VadSegmenter<SileroOnnx>>),
+    File(Box<NormalizedFileDecoder>, Box<AsrSegmenter<SileroOnnx>>),
     Live(
         tokio::sync::mpsc::Receiver<CaptureEvent>,
         Box<VadSegmenter<SileroOnnx>>,
@@ -342,7 +342,7 @@ async fn prepare_source(
             let identity = identity.clone();
             tokio::task::spawn_blocking(move || {
                 let decoder = NormalizedFileDecoder::open(&path, Some(&identity), resume_sample)?;
-                let vad = VadSegmenter::new(SileroOnnx::load(&vad_asset)?, vad_config)?;
+                let vad = AsrSegmenter::new(SileroOnnx::load(&vad_asset)?, vad_config)?;
                 Ok(PreparedSource::File(Box::new(decoder), Box::new(vad)))
             })
             .await
@@ -398,7 +398,7 @@ async fn produce_speech(
                         .map_err(|_| (CoreError::StoreClosed, final_sample))?;
                 }
             }
-            for segment in vad.flush(true) {
+            for segment in vad.flush(true).map_err(|error| (error, final_sample))? {
                 final_sample = final_sample.max(segment.end_sample());
                 speech
                     .blocking_send(segment)

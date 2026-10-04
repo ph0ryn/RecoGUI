@@ -14,10 +14,12 @@ use super::{
     ModelLoadResult, ModelUnloadResult, ModelsListResult, SegmentTranscribeRequest,
     SegmentTranscriptionResult, ShutdownResult, model_catalog::ModelCatalog,
 };
-use crate::application_core::{domain::TranscriptionDiagnostics, error::CoreError};
+use crate::application_core::{
+    domain::{ASR_CHUNK_SAMPLES, TranscriptionDiagnostics},
+    error::CoreError,
+};
 
 const DRIVER_CHANNEL_CAPACITY: usize = 16;
-const ASR_CHUNK_SAMPLES: usize = 30 * 16_000;
 
 enum DriverCommand {
     ListModels(oneshot::Sender<Result<ModelsListResult, CoreError>>),

@@ -2636,6 +2636,172 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[ignore = "requires a cached GGUF, gated HTTP fixture, and a speech WAV longer than 120 seconds"]
+    async fn grouped_file_pause_drains_and_resume_does_not_repeat_saved_audio() {
+        use crate::application_core::media::NormalizedFileDecoder;
+        use base64::Engine;
+
+        let audio_path = PathBuf::from(std::env::var("RECOGUI_TEST_AUDIO").unwrap());
+        let log_path = PathBuf::from(std::env::var("RECOGUI_FIXTURE_LOG").unwrap());
+        let release = PathBuf::from(std::env::var("RECOGUI_FIXTURE_RELEASE").unwrap());
+        assert!(
+            !release.exists(),
+            "fixture release must not exist initially"
+        );
+        let temporary = tempfile::tempdir().unwrap();
+        let core = ApplicationCore::start(
+            ApplicationCoreConfig {
+                database_path: temporary.path().join("reco.sqlite3"),
+                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx"),
+            },
+            Arc::new(NoopEventSink),
+        )
+        .await
+        .unwrap();
+        core.model_list().await.unwrap();
+        core.model_select(api::ModelReference {
+            repo_id: std::env::var("RECOGUI_TEST_MODEL_REPO").unwrap(),
+            revision: std::env::var("RECOGUI_TEST_MODEL_REVISION").unwrap(),
+            file_name: Some(std::env::var("RECOGUI_TEST_MODEL_FILE").unwrap()),
+        })
+        .await
+        .unwrap();
+        core.enqueue_files(vec![audio_path.clone()], None)
+            .await
+            .unwrap();
+        let running = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                if log_path.exists()
+                    && std::fs::read_to_string(&log_path)
+                        .unwrap()
+                        .lines()
+                        .any(|line| {
+                            serde_json::from_str::<serde_json::Value>(line).unwrap()["event"]
+                                == "completion"
+                        })
+                {
+                    let history = core
+                        .history(api::HistoryQuery {
+                            cursor: None,
+                            query: None,
+                            statuses: vec![],
+                            input_kinds: vec![],
+                            sort: api::HistorySort::Newest,
+                            limit: 10,
+                        })
+                        .await
+                        .unwrap();
+                    break history.items.into_iter().next().unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("fixture did not receive an ASR request");
+        assert!(matches!(running.status, api::SessionStatus::Running));
+        let query = api::HistoryDetailQuery {
+            session_id: running.id.clone(),
+            segment_offset: 0,
+            segment_limit: 100,
+            expected_row_version: None,
+        };
+        let paused = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let (paused, ()) = tokio::join!(
+                core.pause_session(api::SessionMutation {
+                    session_id: running.id,
+                    expected_row_version: running.row_version,
+                }),
+                async {
+                    loop {
+                        let detail = core.history_get(query.clone()).await.unwrap();
+                        if matches!(detail.summary.status, api::SessionStatus::Pausing) {
+                            std::fs::write(&release, []).unwrap();
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                }
+            );
+            paused.unwrap()
+        })
+        .await
+        .expect("pause did not drain ASR requests");
+        assert!(matches!(paused.summary.status, api::SessionStatus::Paused));
+        assert!(!paused.segments.is_empty());
+        let saved = paused.segments.clone();
+        core.pause_queue().await.unwrap();
+        core.resume_session(api::SessionMutation {
+            session_id: paused.summary.id,
+            expected_row_version: paused.summary.row_version,
+        })
+        .await
+        .unwrap();
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let detail = core.history_get(query.clone()).await.unwrap();
+                if matches!(
+                    detail.summary.status,
+                    api::SessionStatus::Completed | api::SessionStatus::Failed
+                ) {
+                    break detail;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("resumed file did not finish");
+        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        assert!(matches!(
+            completed.summary.status,
+            api::SessionStatus::Completed
+        ));
+        assert!(
+            completed.segments.len() > saved.len(),
+            "resume must process additional source audio"
+        );
+        for (before, after) in saved.iter().zip(&completed.segments) {
+            assert_eq!(before.start_ms, after.start_ms);
+            assert_eq!(before.end_ms, after.end_ms);
+            assert_eq!(before.text, after.text);
+        }
+        for pair in completed.segments.windows(2) {
+            assert!(
+                pair[0].end_ms <= pair[1].start_ms,
+                "saved ranges must not overlap"
+            );
+        }
+        let mut decoder = NormalizedFileDecoder::open(&audio_path, None, 0).unwrap();
+        let mut pcm = Vec::new();
+        while let Some(frame) = decoder.next_frame().unwrap() {
+            pcm.extend(frame.samples);
+        }
+        let records: Vec<serde_json::Value> = std::fs::read_to_string(log_path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let requests: Vec<_> = records
+            .iter()
+            .filter(|row| row["event"] == "completion")
+            .collect();
+        assert_eq!(requests.len(), completed.segments.len());
+        for (request, segment) in requests.iter().zip(completed.segments) {
+            let encoded = request["value"]["prompt"]["multimodal_data"][0]
+                .as_str()
+                .unwrap();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap();
+            let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).unwrap();
+            let actual: Vec<f32> = wav.samples::<f32>().map(Result::unwrap).collect();
+            let start = (segment.start_ms * 16.0).round() as usize;
+            let end = (segment.end_ms * 16.0).round() as usize;
+            assert!(actual.len() <= 30 * 16_000);
+            assert_eq!(actual, pcm[start..end]);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     #[ignore = "requires a cached Qwen3-ASR model and a Japanese speech WAV"]
     async fn queued_file_reaches_persisted_transcript_with_native_asr() {
         let repo_id = std::env::var("RECOGUI_TEST_MODEL_REPO").unwrap();

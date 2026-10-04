@@ -156,6 +156,19 @@ impl<M: ProbabilityModel> VadSegmenter<M> {
     }
 
     pub fn process_frame(&mut self, frame: AudioFrame) -> Result<Vec<SpeechSegment>, CoreError> {
+        self.process_frame_with_probability(frame)
+            .map(|(segments, _)| segments)
+    }
+
+    pub(super) fn retained_start_sample(&self) -> Option<u64> {
+        self.active_start_sample()
+            .or_else(|| self.history.front().map(|frame| frame.start_sample))
+    }
+
+    pub(super) fn process_frame_with_probability(
+        &mut self,
+        frame: AudioFrame,
+    ) -> Result<(Vec<SpeechSegment>, f32), CoreError> {
         if frame.samples.is_empty() || frame.samples.len() > VAD_FRAME_SAMPLES {
             return Err(CoreError::InvalidArgument(format!(
                 "VAD frame must contain 1..={VAD_FRAME_SAMPLES} samples"
@@ -189,13 +202,19 @@ impl<M: ProbabilityModel> VadSegmenter<M> {
             start_sample: frame.start_sample,
             speech_probability: probability,
         };
+        Ok((self.process_buffered_frame(buffered), probability))
+    }
+
+    fn process_buffered_frame(&mut self, buffered: BufferedFrame) -> Vec<SpeechSegment> {
+        let probability = buffered.speech_probability;
+        let frame_start = buffered.start_sample;
 
         if !self.active {
             self.append_history(buffered.clone());
             if probability >= self.config.start_threshold {
                 self.start_segment(buffered.start_sample);
             }
-            return Ok(Vec::new());
+            return Vec::new();
         }
 
         let frame_end = buffered.end_sample();
@@ -205,36 +224,35 @@ impl<M: ProbabilityModel> VadSegmenter<M> {
             self.has_speech_evidence = true;
         }
         if probability < self.config.end_threshold {
-            self.silence_started_sample
-                .get_or_insert(frame.start_sample);
+            self.silence_started_sample.get_or_insert(frame_start);
         } else if probability >= self.config.start_threshold {
             self.silence_started_sample = None;
         }
 
         if self.reached_silence(frame_end) {
-            return Ok(self.finish_silence(frame_end));
+            return self.finish_silence(frame_end);
         }
         let Some(active_start) = self.active_start_sample() else {
-            return Ok(Vec::new());
+            return Vec::new();
         };
         let target_sample =
             active_start + self.duration_samples(self.config.target_segment_duration_ms);
         if frame_midpoint >= target_sample && probability < self.config.end_threshold {
             let split = frame_midpoint
                 .min(active_start + self.duration_samples(self.config.max_segment_duration_ms));
-            return Ok(self
+            return self
                 .finalize(split, SplitReason::AdaptiveSplit, true)
                 .into_iter()
-                .collect());
+                .collect();
         }
         if frame_end - active_start >= self.duration_samples(self.config.max_segment_duration_ms) {
             let split = active_start + self.duration_samples(self.config.max_segment_duration_ms);
-            return Ok(self
+            return self
                 .finalize(split, SplitReason::AdaptiveSplit, true)
                 .into_iter()
-                .collect());
+                .collect();
         }
-        Ok(Vec::new())
+        Vec::new()
     }
 
     pub fn flush(&mut self, finalize_open_segment: bool) -> Vec<SpeechSegment> {
@@ -403,7 +421,7 @@ impl<M: ProbabilityModel> VadSegmenter<M> {
         }
     }
 
-    fn active_start_sample(&self) -> Option<u64> {
+    pub(super) fn active_start_sample(&self) -> Option<u64> {
         self.active_frames.first().map(|frame| frame.start_sample)
     }
 
