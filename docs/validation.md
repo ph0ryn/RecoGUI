@@ -56,7 +56,7 @@ desktop app の library は `rlib` のみを生成する。crate type を変更�
 - file/microphone/systemAudio が同じ `rubato 4.0.0` normalizer と fingerprint 規則を共有することを確認する。
 - Silero asset の SHA-256、ORT `2.0.0-rc.12` CPU static 実行、zero-frame と segment 境界の golden parity を確認する。probability 誤差は `1e-5` 以内とする。
 - 64-frame context、state reset、padding、hysteresis、adaptive split、60 秒/3,840,000 byte 上限、flush を検証する。VAD fallback は存在してはならない。
-- ASR queue 容量 2 の backpressure、最後の 512 未満 frame、resampler drain を確認する。live overflow、PCM 欠落、sequence gap、device disconnect は drop せず session failure にする。
+- file の ASR queue 容量 2 の backpressure、live の文字起こし待ち PCM 上限 180 秒、最後の 512 未満 frame、resampler drain を確認する。live overflow、PCM 欠落、sequence gap、device disconnect は drop せず session failure にする。
 - microphone の platform UID 解決、permission 拒否、device 切断、systemAudio の Process Tap/aggregate device probe、RecoGUI 自身の除外、通常 speaker 出力維持、仮想 output device 非追加を実機で確認する。
 
 ## Qwen3-ASR GGUF engine
@@ -64,6 +64,7 @@ desktop app の library は `rlib` のみを生成する。crate type を変更�
 - HF cache の GGUF を filename ごとに列挙し、同じ repository/revision の複数量子化を区別して選択・保存できることを確認する。
 - model と mmproj の欠損・曖昧な組合せ、llama-server 未導入、起動中の終了、HTTP error、壊れた応答が明示エラーになることを確認する。
 - Node.js の HTTP fixture で、起動引数、API key、音声対応と marker の取得、16 kHz mono WAV のサンプル、generation 設定、token limit retry、言語未検出の本文保持を検証する。
+- `loadingGated` fixture と `RECOGUI_FIXTURE_RELEASE` でモデル準備を保留し、`live_audio_precedes_model_readiness_and_drains_after_early_stop` と `live_empty_stop_pause_and_source_failure_cancel_model_loading` を `--ignored --test-threads=1` で実行する。録音開始の先行通知、待機中の音声と順序の保持、停止後の drain、発言なしの Stop/Pause と入力失敗時のロード中断・子プロセス回収を確認する。
 - 連続 queue の model lease 再利用、Pause/完了/停止後の unload、古い run の結果破棄を確認する。
 - 選択 filename が session config の保存と読み取りで変わらず、旧 MLX session に対して Resume が明示エラーになることを確認する。
 
@@ -100,7 +101,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --locked --release \
 ## ApplicationCore と lifecycle
 
 - start/pause/resume/stop、queue auto advance、model select、Export、close、sleep を同時実行し、actor の直列化と active slot 一件を確認する。
-- preflight 失敗時に row を作らないこと、preparing 保存後 ASR engine/source 両方成功時だけ running になることを確認する。
+- preflight 失敗時に row を作らないこと、preparing 保存後は live source の開始時点で録音中を通知し、ASR engine/source 両方成功時だけ running になることを確認する。モデル準備中も録音を停止・一時停止でき、待機・録音中・drain 中の状態を UI が表示することを確認する。
 - 古い run/job の ASR engine result、遅延した source callback、重複 event、sequence gap を破棄または snapshot 再取得し、表示が巻き戻らないことを確認する。
 - Pause の固定 drain 順序、checkpoint 付き paused、Stop の live=file 別 terminal state、systemSleep/appQuit の stopped、wake 後 auto resume 無しを確認する。
 - 明示 pause のみ Resume 可能、保存 model/revision/config/device/fingerprint を厳密に使用、fallback 無し、live failed は非再開、file failed は checkpoint retry 可能であることを確認する。

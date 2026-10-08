@@ -264,6 +264,93 @@ describe("RecoGUI", () => {
     );
   });
 
+  it("keeps startup feedback visible until live recording starts", async () => {
+    const user = userEvent.setup();
+    useInactiveSnapshot();
+    bridgeMocks.startSession.mockImplementation(() => new Promise(() => {}));
+    await renderLoadedApp();
+
+    await user.keyboard("{Meta>}n{/Meta}");
+
+    expect(await screen.findByRole("status")).toHaveTextContent("録音を準備しています…");
+    await new Promise((resolve) => setTimeout(resolve, 4_100));
+    expect(screen.getByRole("status")).toHaveTextContent("録音を準備しています…");
+  });
+
+  it.each(["microphone", "systemAudio"] as const)(
+    "shows recording and model loading separately for %s",
+    async (inputKind) => {
+      const user = userEvent.setup();
+      useInactiveSnapshot();
+      bridgeMocks.startSession.mockResolvedValue({
+        ...structuredClone(mockSnapshot.sessions[0]),
+        id: "new-session",
+        inputKind,
+        rowVersion: "1",
+        segmentCount: 0,
+        segments: [],
+        status: "preparing",
+        title: "モデル準備中の録音",
+      });
+      await renderLoadedApp();
+
+      await user.click(screen.getByRole("button", { name: /新規文字起こし/ }));
+      await user.click(
+        screen.getByRole("button", {
+          name: inputKind === "microphone" ? /マイクで録音/ : /デスクトップ音声を録音/,
+        }),
+      );
+
+      await screen.findByRole("heading", { name: "モデル準備中の録音" });
+      expect(screen.getByText("録音中です。モデルを読み込んでいます…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "録音を完了" })).toBeEnabled();
+      expect(screen.queryByText("保存された発言はありません")).not.toBeInTheDocument();
+
+      bridgeMocks.eventHandler?.({
+        sequence: "1",
+        session: {
+          ...structuredClone(mockSnapshot.sessions[0]),
+          id: "new-session",
+          inputKind,
+          rowVersion: "2",
+          segmentCount: 0,
+          status: "running",
+          title: "モデル準備中の録音",
+        },
+        type: "session.upserted",
+      });
+      await waitFor(() =>
+        expect(screen.queryByText("録音中です。モデルを読み込んでいます…")).not.toBeInTheDocument(),
+      );
+    },
+  );
+
+  it("shows startup feedback inside the recording dialog", async () => {
+    const user = userEvent.setup();
+    useInactiveSnapshot();
+    bridgeMocks.startSession.mockImplementation(() => new Promise(() => {}));
+    await renderLoadedApp();
+    await user.click(screen.getByRole("button", { name: /新規文字起こし/ }));
+    const dialog = screen.getByRole("dialog", { name: "新規文字起こし" });
+    await user.click(within(dialog).getByRole("button", { name: /マイクで録音/ }));
+    expect(within(dialog).getByRole("status")).toHaveTextContent("録音を準備しています…");
+  });
+
+  it.each(["pausing", "stopping"] as const)(
+    "explains transcription drain while live recording is %s",
+    async (status) => {
+      bridgeMocks.getSnapshot.mockResolvedValue({
+        ...structuredClone(mockSnapshot),
+        sessions: [{ ...structuredClone(mockSnapshot.sessions[0]), segments: [], status }],
+      });
+      await renderLoadedApp();
+      expect(
+        screen.getByText("録音を停止しています。文字起こしの完了を待っています…"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("保存された発言はありません")).not.toBeInTheDocument();
+    },
+  );
+
   it("offers three sources and starts desktop audio with the systemAudio kind", async () => {
     const user = userEvent.setup();
 

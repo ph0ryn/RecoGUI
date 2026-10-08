@@ -1045,6 +1045,16 @@ impl CoreActor {
                 active.row_version = receipt.row_version;
                 active.pipeline.finish(end);
                 active.pending_end = Some(end);
+                if let Some(start_reply) = active.start_reply.take() {
+                    respond(
+                        start_reply,
+                        Err(CoreError::InvalidState {
+                            entity: "session",
+                            expected: "started".into(),
+                            actual: "interrupted during preparation".into(),
+                        }),
+                    );
+                }
                 active.finish_reply = Some(reply);
                 self.emit_active_upsert().await;
             }
@@ -1710,6 +1720,26 @@ impl CoreActor {
 
     async fn handle_pipeline(&mut self, event: PipelineEvent) {
         match event {
+            PipelineEvent::CaptureStarted {
+                session_id,
+                run_id,
+                acknowledgement,
+            } => {
+                if !self.is_active_run(&session_id, &run_id) {
+                    let _ = acknowledgement.send(false);
+                    return;
+                }
+                if self
+                    .active
+                    .as_ref()
+                    .and_then(|active| active.pending_end)
+                    .is_some()
+                {
+                    let _ = acknowledgement.send(true);
+                    return;
+                }
+                self.acknowledge_pipeline_start(acknowledgement).await;
+            }
             PipelineEvent::Ready {
                 session_id,
                 run_id,
@@ -1739,16 +1769,7 @@ impl CoreActor {
                             active.row_version = receipt.row_version;
                             active.preparing = false;
                         }
-                        self.emit_active_upsert().await;
-                        let detail = self.active_detail().await;
-                        if let Some(reply) = self
-                            .active
-                            .as_mut()
-                            .and_then(|active| active.start_reply.take())
-                        {
-                            respond(reply, detail);
-                        }
-                        let _ = acknowledgement.send(true);
+                        self.acknowledge_pipeline_start(acknowledgement).await;
                     }
                     Err(error) => {
                         let _ = acknowledgement.send(false);
@@ -2008,6 +2029,29 @@ impl CoreActor {
                 .session_snapshot(&active.session_id, 0, SEGMENT_PAGE_LIMIT)
                 .await?,
         ))
+    }
+
+    async fn acknowledge_pipeline_start(&mut self, acknowledgement: oneshot::Sender<bool>) {
+        match self.active_detail().await {
+            Ok(detail) => {
+                self.emit(|sequence| api::AppEvent::SessionUpserted {
+                    sequence,
+                    session: detail.summary.clone(),
+                });
+                if let Some(reply) = self
+                    .active
+                    .as_mut()
+                    .and_then(|active| active.start_reply.take())
+                {
+                    respond(reply, Ok(detail));
+                }
+                let _ = acknowledgement.send(true);
+            }
+            Err(error) => {
+                let _ = acknowledgement.send(false);
+                self.fail_active(error).await;
+            }
+        }
     }
 
     async fn emit_active_upsert(&mut self) {
@@ -2439,6 +2483,116 @@ mod tests {
 
     impl EventSink for NoopEventSink {
         fn emit(&self, _event: api::AppEvent) {}
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn early_stop_or_pause_resolves_both_requests_when_source_preparation_fails() {
+        for end in [PipelineEnd::UserStop, PipelineEnd::Pause] {
+            let temporary = tempfile::tempdir().unwrap();
+            let store = Store::open(temporary.path().join("reco.sqlite3")).unwrap();
+            let config = pipeline_config_for_model(Some("fixture.gguf".into())).unwrap();
+            let created = store
+                .create_session(NewSession {
+                    session_id: "live".into(),
+                    source_kind: SourceKind::Microphone,
+                    source_display_name: "Default microphone".into(),
+                    source_fingerprint: None,
+                    source_path: None,
+                    source_device_id: None,
+                    model: "fixture/model".into(),
+                    model_revision: Some("revision".into()),
+                    language: None,
+                    title: "Live recording".into(),
+                    config: config.persisted,
+                })
+                .await
+                .unwrap();
+            let audio = Arc::new(AudioCaptureManager::default());
+            let (sender, _receiver) = mpsc::channel(CORE_CHANNEL_CAPACITY);
+            let (pipeline_events, mut pipeline_receiver) = mpsc::channel(PIPELINE_EVENT_CAPACITY);
+            let vad_asset = temporary.path().join("missing-vad.onnx");
+            let pipeline = spawn_pipeline(
+                PipelineSpec {
+                    session_id: "live".into(),
+                    run_id: "run".into(),
+                    model_repo_id: "fixture/model".into(),
+                    model_revision: "revision".into(),
+                    model_file_name: "fixture.gguf".into(),
+                    language: None,
+                    next_segment_index: 0,
+                    resume_sample: 0,
+                    source: PipelineSource::Live {
+                        source: CaptureSource::Microphone { device_id: None },
+                        token: audio.reserve_start().unwrap(),
+                    },
+                    loaded_worker: None,
+                    vad_asset: vad_asset.clone(),
+                    vad_config: config.vad,
+                    transcription_config: config.transcription,
+                },
+                audio.clone(),
+                pipeline_events.clone(),
+            );
+            let (start_reply, start_response) = oneshot::channel();
+            let mut actor = CoreActor {
+                store,
+                vad_asset,
+                audio,
+                events: Arc::new(NoopEventSink),
+                sender,
+                pipeline_events,
+                sequence: 0,
+                active: Some(ActiveSession {
+                    session_id: "live".into(),
+                    run_id: "run".into(),
+                    row_version: created.row_version,
+                    pipeline,
+                    resume_sample: 0,
+                    preparing: true,
+                    pending_end: None,
+                    start_reply: Some(start_reply),
+                    finish_reply: None,
+                }),
+                resume_preparation: None,
+                auto_advance: false,
+                queue_language: None,
+                queue_preparation: None,
+                selected_model: None,
+                model_state: None,
+                cached_models: Vec::new(),
+                model_list_reply: None,
+                exports: HashMap::new(),
+                reusable_worker: None,
+                worker_cleanups: 0,
+                shutdown: None,
+            };
+            let (finish_reply, finish_response) = oneshot::channel();
+            actor
+                .finish_session(
+                    api::SessionMutation {
+                        session_id: "live".into(),
+                        expected_row_version: created.row_version.to_string(),
+                    },
+                    end,
+                    finish_reply,
+                )
+                .await;
+            let failure =
+                tokio::time::timeout(std::time::Duration::from_secs(2), pipeline_receiver.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert!(matches!(failure, PipelineEvent::Failed { .. }));
+            actor.handle_pipeline(failure).await;
+            let start_error = start_response.await.unwrap().unwrap_err();
+            assert!(matches!(start_error, CoreError::InvalidState { .. }));
+            let finish_error = finish_response.await.unwrap().unwrap_err();
+            assert!(matches!(finish_error, CoreError::InvalidVadAsset));
+            let detail =
+                contract::detail(actor.store.session_snapshot("live", 0, 1).await.unwrap());
+            assert!(matches!(detail.summary.status, api::SessionStatus::Failed));
+            assert!(actor.active.is_none());
+        }
     }
 
     #[test]

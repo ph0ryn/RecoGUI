@@ -28,7 +28,10 @@ const server = createServer(async (request, response) => {
   };
 
   if (request.url === "/health") {
-    if (scenario === "loading") {
+    if (
+      scenario === "loading" ||
+      (scenario === "loadingGated" && !existsSync(process.env.RECOGUI_FIXTURE_RELEASE))
+    ) {
       send(503, { status: "loading model" });
     } else {
       send(200, { status: "ok" });

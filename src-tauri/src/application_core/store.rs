@@ -1131,7 +1131,7 @@ fn apply_session_operation(
                 None,
             ),
             SessionOperation::BeginPause => (
-                vec![SessionState::Running],
+                vec![SessionState::Preparing, SessionState::Running],
                 SessionState::Pausing,
                 None,
                 None,
@@ -2601,6 +2601,34 @@ mod tests {
             decode_ms: 12,
             queue_wait_ms: 3,
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn live_recording_can_pause_and_drain_during_model_preparation() {
+        let directory = tempdir().unwrap();
+        let store = Store::open(directory.path().join("reco.sqlite3")).unwrap();
+        let mut session = new_session("preparing-live");
+        session.source_kind = SourceKind::Microphone;
+        let created = store.create_session(session).await.unwrap();
+        let pausing = store
+            .begin_pause("preparing-live", created.row_version)
+            .await
+            .unwrap();
+        let committed = store
+            .append_segment("preparing-live", pausing.row_version, segment(0, 0))
+            .await
+            .unwrap();
+        store
+            .commit_paused("preparing-live", committed.row_version, 512)
+            .await
+            .unwrap();
+        let snapshot = store
+            .session_snapshot("preparing-live", 0, 1)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.state, SessionState::Paused);
+        assert_eq!(snapshot.segments[0].text, "hello");
+        assert_eq!(snapshot.resume_sample, 512);
     }
 
     #[tokio::test(flavor = "current_thread")]

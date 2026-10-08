@@ -71,6 +71,7 @@ const terminalStatuses: SessionStatus[] = ["completed", "stopped", "failed", "ab
 const deletableStatuses: SessionStatus[] = [...terminalStatuses, "paused"];
 const pausableStatuses: SessionStatus[] = ["preparing", "running", "pausing"];
 const emptyQueue: QueueSnapshot = { autoAdvanceEnabled: false, items: [], revision: "0" };
+const liveStartupMessage = "録音を準備しています…";
 const applicationCoreSubscriptions = {
   getSnapshot: () => recoBridge.getSnapshot(),
   subscribe: (handler: (event: ApplicationEvent) => void) => recoBridge.onApplicationEvent(handler),
@@ -209,6 +210,7 @@ function App() {
   const [closeRequest, setCloseRequest] = useState<{ error?: string; sessionId?: string }>();
   const [exportFormat, setExportFormat] = useState<ExportFormat>("timestampedTxt");
   const [isWorking, setIsWorking] = useState(false);
+  const [isStartingLive, setIsStartingLive] = useState(false);
   const [toast, setToast] = useState<string>();
   const [paneWidth, setPaneWidth] = useState(320);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -383,11 +385,11 @@ function App() {
   }, [activeSessionId, autoFollow, selectedSession?.id, selectedSession?.segments.length]);
 
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || isStartingLive) return;
     const timeout = window.setTimeout(() => setToast(undefined), 4_000);
 
     return () => window.clearTimeout(timeout);
-  }, [toast]);
+  }, [isStartingLive, toast]);
 
   useEffect(() => {
     function selectVisibleTranscript(event: globalThis.KeyboardEvent): void {
@@ -743,6 +745,7 @@ function App() {
         setToast("音声ファイルを処理キューへ追加しました。");
         return;
       }
+      setIsStartingLive(true);
       const input: {
         deviceId?: string;
         inputKind: InputKind;
@@ -766,6 +769,7 @@ function App() {
 
       setToast(message);
     } finally {
+      setIsStartingLive(false);
       setIsWorking(false);
     }
   }
@@ -1304,6 +1308,7 @@ function App() {
       {dialog === "new" && (
         <NewSessionDialog
           fileDisabled={isWorking || isQueueWorking}
+          starting={isStartingLive}
           microphoneDisabled={
             isWorking || activeSessionId !== undefined || queue.autoAdvanceEnabled
           }
@@ -1424,9 +1429,9 @@ function App() {
           </button>
         </div>
       )}
-      {toast && (
+      {(isStartingLive || toast) && (
         <div aria-live="polite" className="toast" role="status">
-          {toast}
+          {isStartingLive ? liveStartupMessage : toast}
         </div>
       )}
       <div aria-atomic="true" aria-live="polite" className="sr-only">
@@ -1794,6 +1799,15 @@ function TranscriptContent({
         text.toLocaleLowerCase("ja-JP").includes(normalizedQuery),
       )
     : session.segments;
+  const preparationMessage =
+    session.status === "preparing"
+      ? isLiveInput(session.inputKind)
+        ? "録音中です。モデルを読み込んでいます…"
+        : "モデルを読み込んでいます…"
+      : isLiveInput(session.inputKind) &&
+          (session.status === "pausing" || session.status === "stopping")
+        ? "録音を停止しています。文字起こしの完了を待っています…"
+        : undefined;
 
   function handleScroll(): void {
     const element = scrollRef.current;
@@ -1807,6 +1821,7 @@ function TranscriptContent({
   return (
     <div className="transcript-scroll" onScroll={handleScroll} ref={scrollRef}>
       <article className="transcript" aria-label="文字起こし本文">
+        {preparationMessage && <p role="status">{preparationMessage}</p>}
         {session.errorMessage && (
           <div className="error-banner" role="alert">
             <strong>{statusLabels[session.status]}</strong>
@@ -1825,7 +1840,7 @@ function TranscriptContent({
           segments.map((segment) => (
             <TranscriptSegmentView key={segment.id} query={detailQuery} segment={segment} />
           ))
-        ) : (
+        ) : preparationMessage && !detailQuery ? null : (
           <div className="empty-transcript">
             <span aria-hidden="true">{detailQuery ? "⌕" : "◌"}</span>
             <p>
@@ -2047,6 +2062,7 @@ function DialogActions({ children }: { children: React.ReactNode }) {
 
 function NewSessionDialog({
   fileDisabled,
+  starting,
   microphoneDisabled,
   systemAudioDisabled,
   model,
@@ -2055,6 +2071,7 @@ function NewSessionDialog({
   onStart,
 }: {
   fileDisabled: boolean;
+  starting: boolean;
   microphoneDisabled: boolean;
   systemAudioDisabled: boolean;
   model: ModelState;
@@ -2064,6 +2081,7 @@ function NewSessionDialog({
 }) {
   return (
     <DialogFrame onClose={onClose} title="新規文字起こし" titleId="new-session-title">
+      {starting && <p role="status">{liveStartupMessage}</p>}
       {model.status !== "ready" ? (
         <div className="model-setup">
           <span aria-hidden="true">◎</span>
