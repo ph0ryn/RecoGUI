@@ -267,6 +267,103 @@ fn format_size(size: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        api_types as api,
+        app_events::EventSink,
+        application_core::{ApplicationCore, ApplicationCoreConfig, domain::LifecycleStopReason},
+    };
+    use std::sync::Arc;
+
+    struct NoopEventSink;
+
+    impl EventSink for NoopEventSink {
+        fn emit(&self, _event: api::AppEvent) {}
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn startup_restores_saved_model_without_opening_settings() {
+        if std::env::var_os("RECOGUI_TEST_MODEL_STARTUP").is_none() {
+            let cache = tempfile::tempdir().unwrap();
+            let snapshot = cache.path().join("models--test--Qwen3-ASR/snapshots/abcd");
+            fs::create_dir_all(&snapshot).unwrap();
+            super::super::gguf::write_fixture(
+                &snapshot.join("model.gguf"),
+                &[("general.architecture", "qwen3vl")],
+            );
+            super::super::gguf::write_fixture(
+                &snapshot.join("mmproj-model.gguf"),
+                &[
+                    ("general.architecture", "clip"),
+                    ("clip.audio.projector_type", "qwen3a"),
+                ],
+            );
+            // Isolate the cache environment from concurrently running tests.
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "application_core::worker::model_catalog::tests::startup_restores_saved_model_without_opening_settings",
+                    "--nocapture",
+                ])
+                .env("HF_HUB_CACHE", cache.path())
+                .env("RECOGUI_TEST_MODEL_STARTUP", "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let temporary = tempfile::tempdir().unwrap();
+        let config = ApplicationCoreConfig {
+            database_path: temporary.path().join("reco.sqlite3"),
+            vad_asset: temporary.path().join("unused-vad.onnx"),
+        };
+        let reference = api::ModelReference {
+            repo_id: "test/Qwen3-ASR".into(),
+            revision: "abcd".into(),
+            file_name: Some("model.gguf".into()),
+        };
+        let core = ApplicationCore::start(config.clone(), Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        assert_eq!(
+            core.app_snapshot().await.unwrap().model.status,
+            api::ModelStatus::Unselected
+        );
+        core.model_list().await.unwrap();
+        core.model_select(reference.clone()).await.unwrap();
+        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+
+        let model_path = cache_directory()
+            .unwrap()
+            .join("models--test--Qwen3-ASR/snapshots/abcd/model.gguf");
+        for expected in [
+            api::ModelStatus::Ready,
+            api::ModelStatus::Unavailable,
+            api::ModelStatus::Error,
+        ] {
+            let core = ApplicationCore::start(config.clone(), Arc::new(NoopEventSink))
+                .await
+                .unwrap();
+            let model = core.app_snapshot().await.unwrap().model;
+            assert_eq!(model.status, expected);
+            let selected = model.selected.unwrap();
+            assert_eq!(selected.repo_id, reference.repo_id);
+            assert_eq!(selected.revision, reference.revision);
+            assert_eq!(selected.file_name, reference.file_name);
+            assert_eq!(model.error.is_some(), expected == api::ModelStatus::Error);
+            core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+            match expected {
+                api::ModelStatus::Ready => fs::remove_file(&model_path).unwrap(),
+                api::ModelStatus::Unavailable => fs::write(&model_path, b"invalid GGUF").unwrap(),
+                _ => {}
+            }
+        }
+    }
 
     #[test]
     fn lists_gguf_quantizations_without_an_mlx_config() {

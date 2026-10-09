@@ -500,6 +500,9 @@ struct CoreActor {
 
 impl CoreActor {
     async fn run(mut self, mut receiver: mpsc::Receiver<CoreCommand>) {
+        if self.selected_model.is_some() {
+            self.finish_model_list(query_cached_models().await);
+        }
         while let Some(command) = receiver.recv().await {
             self.handle(command).await;
         }
@@ -721,9 +724,7 @@ impl CoreActor {
     }
 
     fn finish_model_list(&mut self, result: Result<Vec<CachedModel>, CoreError>) {
-        let Some(reply) = self.model_list_reply.take() else {
-            return;
-        };
+        let reply = self.model_list_reply.take();
         let models = match result {
             Ok(models) => models,
             Err(error) => {
@@ -733,7 +734,9 @@ impl CoreActor {
                     error: Some(contract::app_error(&error)),
                 });
                 self.emit_model();
-                respond(reply, Err(error));
+                if let Some(reply) = reply {
+                    respond(reply, Err(error));
+                }
                 self.complete_shutdown_if_idle();
                 return;
             }
@@ -764,18 +767,20 @@ impl CoreActor {
             error: None,
         });
         self.emit_model();
-        respond(
-            reply,
-            Ok(api::ModelList {
-                models: self
-                    .cached_models
-                    .clone()
-                    .into_iter()
-                    .map(contract::cached_model)
-                    .collect(),
-                state: self.model_state(),
-            }),
-        );
+        if let Some(reply) = reply {
+            respond(
+                reply,
+                Ok(api::ModelList {
+                    models: self
+                        .cached_models
+                        .clone()
+                        .into_iter()
+                        .map(contract::cached_model)
+                        .collect(),
+                    state: self.model_state(),
+                }),
+            );
+        }
         self.complete_shutdown_if_idle();
     }
 
