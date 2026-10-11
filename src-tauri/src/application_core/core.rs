@@ -19,6 +19,7 @@ use crate::{
             PipelineEnd, PipelineEvent, PipelineHandle, PipelineSource, PipelineSpec,
             shutdown_worker, spawn_pipeline,
         },
+        runtime_guard::RuntimeGuard,
         store::Store,
         worker::{AsrEngine, CachedModel},
     },
@@ -51,8 +52,12 @@ impl ApplicationCore {
         config: ApplicationCoreConfig,
         events: Arc<dyn EventSink>,
     ) -> Result<Self, CoreError> {
+        let (runtime_guard, recover) = RuntimeGuard::acquire(config.database_path.clone()).await?;
         let store = Store::open(&config.database_path)?;
-        store.recover_startup().await?;
+        if recover {
+            store.recover_startup().await?;
+            runtime_guard.share()?;
+        }
         let selected_model = store.selected_model().await?;
         let (sender, receiver) = mpsc::channel(CORE_CHANNEL_CAPACITY);
         let (pipeline_events, mut pipeline_receiver) = mpsc::channel(PIPELINE_EVENT_CAPACITY);
@@ -71,6 +76,7 @@ impl ApplicationCore {
         let audio = Arc::new(AudioCaptureManager::default());
         let actor = CoreActor {
             store,
+            runtime_guard: Some(runtime_guard),
             vad_asset: config.vad_asset,
             audio: audio.clone(),
             events,
@@ -189,6 +195,24 @@ impl ApplicationCore {
             .map_err(|error| CoreError::BlockingTask(error.to_string()))??;
         self.request(|reply| CoreCommand::EnqueueFiles {
             items,
+            language,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn start_file(
+        &self,
+        path: PathBuf,
+        language: Option<String>,
+    ) -> Result<String, CoreError> {
+        let path = tokio::task::spawn_blocking(move || std::fs::canonicalize(path))
+            .await
+            .map_err(|error| CoreError::BlockingTask(error.to_string()))??;
+        let fingerprint = fingerprint_file_async(path.clone()).await?;
+        self.request(|reply| CoreCommand::StartFile {
+            path,
+            fingerprint,
             language,
             reply,
         })
@@ -355,6 +379,12 @@ enum CoreCommand {
         language: Option<String>,
         reply: Reply<api::QueueSnapshot>,
     },
+    StartFile {
+        path: PathBuf,
+        fingerprint: FileFingerprint,
+        language: Option<String>,
+        reply: Reply<String>,
+    },
     QueueSnapshot {
         reply: Reply<api::QueueSnapshot>,
     },
@@ -477,6 +507,7 @@ struct ExportTaskFailure {
 
 struct CoreActor {
     store: Store,
+    runtime_guard: Option<RuntimeGuard>,
     vad_asset: PathBuf,
     audio: Arc<AudioCaptureManager>,
     events: Arc<dyn EventSink>,
@@ -542,6 +573,12 @@ impl CoreActor {
                 language,
                 reply,
             } => respond(reply, self.enqueue(items, language).await),
+            CoreCommand::StartFile {
+                path,
+                fingerprint,
+                language,
+                reply,
+            } => respond(reply, self.start_file(path, fingerprint, language).await),
             CoreCommand::QueueSnapshot { reply } => respond(reply, self.queue_snapshot().await),
             CoreCommand::ReorderQueue { input, reply } => {
                 respond(reply, self.reorder_queue(input).await)
@@ -1434,28 +1471,83 @@ impl CoreActor {
         fingerprint: FileFingerprint,
         model: SelectedModel,
     ) -> Result<(), CoreError> {
+        self.begin_file(
+            PathBuf::from(candidate.source_path),
+            candidate.display_name,
+            fingerprint,
+            model,
+            self.queue_language.clone(),
+            Some(candidate.item_id),
+        )
+        .await?;
+        let queue = self.queue_snapshot().await?;
+        self.emit_queue(queue);
+        Ok(())
+    }
+
+    async fn start_file(
+        &mut self,
+        path: PathBuf,
+        fingerprint: FileFingerprint,
+        language: Option<String>,
+    ) -> Result<String, CoreError> {
+        if self.active.is_some()
+            || self.resume_preparation.is_some()
+            || self.auto_advance
+            || self.queue_preparation.is_some()
+        {
+            return Err(CoreError::InvalidState {
+                entity: "session",
+                expected: "idle".into(),
+                actual: "session or queue is active".into(),
+            });
+        }
+        let model = self
+            .selected_model
+            .clone()
+            .ok_or_else(|| CoreError::WorkerUnavailable("no model is selected".into()))?;
+        if self.model_state().status != api::ModelStatus::Ready {
+            return Err(CoreError::WorkerUnavailable(
+                "the selected model revision has not been verified as available".into(),
+            ));
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| CoreError::InvalidArgument("audio file name is not UTF-8".into()))?
+            .to_owned();
+        self.begin_file(path, name, fingerprint, model, language, None)
+            .await
+    }
+
+    async fn begin_file(
+        &mut self,
+        path: PathBuf,
+        display_name: String,
+        fingerprint: FileFingerprint,
+        model: SelectedModel,
+        language: Option<String>,
+        queue_item_id: Option<String>,
+    ) -> Result<String, CoreError> {
         let session_id = Uuid::new_v4().to_string();
-        let language = self.queue_language.clone();
         let pipeline_config = pipeline_config_for_model(model.file_name.clone())?;
-        let receipt = self
-            .store
-            .claim_queue_item(
-                &candidate.item_id,
-                NewSession {
-                    session_id: session_id.clone(),
-                    source_kind: SourceKind::File,
-                    source_display_name: candidate.display_name.clone(),
-                    source_fingerprint: Some(candidate.source_fingerprint),
-                    source_path: Some(candidate.source_path.clone()),
-                    source_device_id: None,
-                    model: model.repo_id.clone(),
-                    model_revision: Some(model.revision.clone()),
-                    language: language.clone(),
-                    title: candidate.display_name,
-                    config: pipeline_config.persisted,
-                },
-            )
-            .await?;
+        let session = NewSession {
+            session_id: session_id.clone(),
+            source_kind: SourceKind::File,
+            source_display_name: display_name.clone(),
+            source_fingerprint: Some(fingerprint.value),
+            source_path: Some(path.to_string_lossy().into_owned()),
+            source_device_id: None,
+            model: model.repo_id.clone(),
+            model_revision: Some(model.revision.clone()),
+            language: language.clone(),
+            title: display_name,
+            config: pipeline_config.persisted,
+        };
+        let receipt = match queue_item_id {
+            Some(id) => self.store.claim_queue_item(&id, session).await?,
+            None => self.store.create_session(session).await?,
+        };
         let run_id = Uuid::new_v4().to_string();
         let loaded_worker = self.reusable_worker.take();
         let pipeline = self.spawn(PipelineSpec {
@@ -1470,7 +1562,7 @@ impl CoreActor {
             next_segment_index: 0,
             resume_sample: 0,
             source: PipelineSource::File {
-                path: PathBuf::from(candidate.source_path),
+                path,
                 identity: fingerprint.identity,
             },
             loaded_worker,
@@ -1479,7 +1571,7 @@ impl CoreActor {
             transcription_config: pipeline_config.transcription,
         });
         self.active = Some(ActiveSession {
-            session_id,
+            session_id: session_id.clone(),
             run_id,
             row_version: receipt.row_version,
             pipeline,
@@ -1489,19 +1581,37 @@ impl CoreActor {
             start_reply: None,
             finish_reply: None,
         });
-        let queue = self.queue_snapshot().await?;
-        self.emit_queue(queue);
-        Ok(())
+        Ok(session_id)
     }
 
     async fn history_rename(
         &mut self,
         input: api::HistoryRename,
     ) -> Result<api::SessionSummary, CoreError> {
+        let snapshot = self.store.session_snapshot(&input.session_id, 0, 1).await?;
+        if !snapshot.state.is_terminal()
+            && snapshot.state != SessionState::Paused
+            && self
+                .active
+                .as_ref()
+                .is_none_or(|active| active.session_id != input.session_id)
+        {
+            return Err(CoreError::InvalidState {
+                entity: "session",
+                expected: "inactive or owned by this interface before renaming".into(),
+                actual: "active in another interface".into(),
+            });
+        }
         let expected = contract::parse_decimal(&input.expected_row_version, "rowVersion")?;
-        self.store
+        let receipt = self
+            .store
             .rename_session(&input.session_id, expected, input.title)
             .await?;
+        if let Some(active) = self.active.as_mut()
+            && active.session_id == input.session_id
+        {
+            active.row_version = receipt.row_version;
+        }
         let snapshot = self.store.session_snapshot(&input.session_id, 0, 1).await?;
         let summary = contract::snapshot_summary(&snapshot);
         self.emit(|sequence| api::AppEvent::SessionUpserted {
@@ -2175,6 +2285,7 @@ impl CoreActor {
             && self.model_list_reply.is_none()
             && self.resume_preparation.is_none()
         {
+            self.runtime_guard = None;
             respond(reply, Ok(()));
         } else {
             self.shutdown = Some(ShutdownState { reason, reply });
@@ -2190,6 +2301,7 @@ impl CoreActor {
             && let Some(shutdown) = self.shutdown.take()
         {
             let _ = shutdown.reason;
+            self.runtime_guard = None;
             respond(shutdown.reply, Ok(()));
         }
     }
@@ -2541,6 +2653,7 @@ mod tests {
             let (start_reply, start_response) = oneshot::channel();
             let mut actor = CoreActor {
                 store,
+                runtime_guard: None,
                 vad_asset,
                 audio,
                 events: Arc::new(NoopEventSink),
@@ -2598,6 +2711,80 @@ mod tests {
             assert!(matches!(detail.summary.status, api::SessionStatus::Failed));
             assert!(actor.active.is_none());
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn concurrent_core_does_not_abandon_another_interfaces_session() {
+        let temporary = tempfile::tempdir().unwrap();
+        let config = ApplicationCoreConfig {
+            database_path: temporary.path().join("reco.sqlite3"),
+            vad_asset: temporary.path().join("unused-vad.onnx"),
+        };
+        let first = ApplicationCore::start(config.clone(), Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        let store = Store::open(&config.database_path).unwrap();
+        store
+            .create_session(NewSession {
+                session_id: "other-interface".into(),
+                source_kind: SourceKind::File,
+                source_display_name: "audio.wav".into(),
+                source_fingerprint: Some("fingerprint".into()),
+                source_path: Some("/audio.wav".into()),
+                source_device_id: None,
+                model: "test/Qwen3-ASR".into(),
+                model_revision: Some("abcd".into()),
+                language: None,
+                title: "other interface".into(),
+                config: pipeline_config_for_model(Some("model.gguf".into()))
+                    .unwrap()
+                    .persisted,
+            })
+            .await
+            .unwrap();
+        let second = ApplicationCore::start(config.clone(), Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        let session = second
+            .history_get(api::HistoryDetailQuery {
+                session_id: "other-interface".into(),
+                segment_offset: 0,
+                segment_limit: 1,
+                expected_row_version: None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            session.summary.status,
+            api::SessionStatus::Preparing
+        ));
+        let rename = second
+            .history_rename(api::HistoryRename {
+                session_id: session.summary.id,
+                expected_row_version: session.summary.row_version,
+                title: "renamed elsewhere".into(),
+            })
+            .await;
+        assert!(matches!(rename, Err(CoreError::InvalidState { .. })));
+        second.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        first.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        let next = ApplicationCore::start(config, Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        let session = next
+            .history_get(api::HistoryDetailQuery {
+                session_id: "other-interface".into(),
+                segment_offset: 0,
+                segment_limit: 1,
+                expected_row_version: None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            session.summary.status,
+            api::SessionStatus::Abandoned
+        ));
+        next.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
     }
 
     #[test]

@@ -220,6 +220,7 @@ async fn run_prepared_pipeline(
     let mut producer_finished = false;
     let mut produced = None;
     if needs_load {
+        let mut cancelled_end = None;
         let result = {
             let loading = worker.load_model(
                 spec.model_repo_id.clone(),
@@ -227,7 +228,8 @@ async fn run_prepared_pipeline(
                 spec.model_file_name.clone(),
             );
             tokio::pin!(loading);
-            tokio::select! {
+            let preparing = async {
+                tokio::select! {
                 result = &mut loading => result.map(|_| ()),
                 result = &mut producer => {
                     producer_finished = true;
@@ -244,6 +246,16 @@ async fn run_prepared_pipeline(
                         Err(error) => Err(CoreError::BlockingTask(error.to_string())),
                     }
                 }
+                }
+            };
+            tokio::select! {
+                result = preparing => result,
+                end = wait_for_file_lifecycle_stop(control.clone()), if !live => {
+                    match end {
+                        Ok(end) => { cancelled_end = Some(end); Ok(()) }
+                        Err(error) => Err(error),
+                    }
+                }
             }
         };
         if let Err(error) = result {
@@ -255,6 +267,24 @@ async fn run_prepared_pipeline(
             // Dropping also cancels a model load that is still waiting for /health.
             drop(worker);
             return Err(error);
+        }
+        if let Some(end) = cancelled_end {
+            drop(speech_receiver);
+            if !producer_finished {
+                let _ = producer.await;
+            }
+            drop(worker);
+            events
+                .send(PipelineEvent::Finished {
+                    session_id: spec.session_id,
+                    run_id: spec.run_id,
+                    end,
+                    resume_sample: spec.resume_sample,
+                    worker: None,
+                })
+                .await
+                .map_err(|_| CoreError::StoreClosed)?;
+            return Ok(());
         }
         if live && producer_finished && speech_receiver.is_empty() {
             let (end, resume_sample) = produced.expect("live capture finished successfully");
@@ -623,6 +653,22 @@ async fn stop_prepared_source(source: PreparedSource, audio: Arc<AudioCaptureMan
 pub(crate) async fn shutdown_worker(worker: AsrEngine) {
     let _ = worker.unload_model().await;
     let _ = worker.shutdown().await;
+}
+
+async fn wait_for_file_lifecycle_stop(
+    mut control: watch::Receiver<PipelineControl>,
+) -> Result<PipelineEnd, CoreError> {
+    loop {
+        if let PipelineControl::Finish(end @ PipelineEnd::Lifecycle(_)) =
+            *control.borrow_and_update()
+        {
+            return Ok(end);
+        }
+        control
+            .changed()
+            .await
+            .map_err(|_| CoreError::StoreClosed)?;
+    }
 }
 
 #[cfg(test)]
