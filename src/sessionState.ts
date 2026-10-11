@@ -100,7 +100,7 @@ function mergeSummary(current: SessionEntity | undefined, incoming: SessionSumma
     ...current,
     ...incoming,
     segments: current.segments,
-    segmentsLoaded: current.segmentsLoaded,
+    segmentsLoaded: current.segmentsLoaded && incoming.segmentCount === current.segmentCount,
   };
 }
 
@@ -175,9 +175,7 @@ export function sessionStateReducer(state: SessionState, action: SessionAction):
       }
 
       return {
-        activeSessionId:
-          action.activeSessionId ??
-          action.sessions.find(({ status }) => claimsActiveSession(status))?.id,
+        activeSessionId: action.activeSessionId,
         orderedSessionIds: addMissingIds(
           action.sessions.map(({ id }) => id),
           state.orderedSessionIds

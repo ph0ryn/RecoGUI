@@ -184,10 +184,15 @@ export function useApplicationCore<Snapshot extends SequencedEvent, Event extend
         }
 
         unlisten = resolvedUnlisten;
+        window.addEventListener("focus", onFocus);
         await synchronize();
       } catch (error: unknown) {
         reportError(error);
       }
+    };
+
+    const onFocus = (): void => {
+      void synchronize();
     };
 
     void start();
@@ -196,6 +201,7 @@ export function useApplicationCore<Snapshot extends SequencedEvent, Event extend
       disposed = true;
       syncRequested = false;
       buffered.clear();
+      window.removeEventListener("focus", onFocus);
       unlisten?.();
       unlisten = undefined;
     };

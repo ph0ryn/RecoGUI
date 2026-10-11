@@ -175,6 +175,25 @@ function useInactiveSnapshot() {
 }
 
 describe("RecoGUI", () => {
+  it("shows another interface's running transcript without its pause controls", async () => {
+    const external = {
+      ...structuredClone(mockSnapshot.sessions[0]),
+      id: "cli-session",
+      inputKind: "file" as const,
+      status: "running" as const,
+      title: "CLI transcription",
+    };
+    bridgeMocks.getSnapshot.mockResolvedValue({
+      ...structuredClone(mockSnapshot),
+      activeSessionId: undefined,
+      sessions: [external],
+    });
+    bridgeMocks.getSession.mockResolvedValue(external);
+    render(<App />);
+    await screen.findByRole("heading", { name: "CLI transcription" });
+    expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
+  });
+
   it("shows the application while the engine is starting", async () => {
     let resolveSnapshot: (value: typeof mockSnapshot) => void = () => undefined;
 
@@ -554,12 +573,12 @@ describe("RecoGUI", () => {
     expect(screen.queryByRole("button", { name: "録音を完了" })).not.toBeInTheDocument();
   });
 
-  it("shows pause for a running queued file even when the snapshot omits the active id", async () => {
+  it("shows pause for a running queued file owned by the GUI", async () => {
     const user = userEvent.setup();
 
     bridgeMocks.getSnapshot.mockResolvedValue({
       ...structuredClone(mockSnapshot),
-      activeSessionId: undefined,
+      activeSessionId: "session-live",
       sessions: structuredClone(mockSnapshot.sessions).map((session) =>
         session.id === "session-live"
           ? { ...session, inputKind: "file" as const, inputName: "lecture.wav" }

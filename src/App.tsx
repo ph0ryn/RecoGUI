@@ -1276,6 +1276,7 @@ function App() {
               detailQuery={detailQuery}
               disabled={isWorking}
               hasActiveSession={activeSessionId !== undefined}
+              isActiveSession={selectedSession.id === activeSessionId}
               onDelete={() => openDialog("delete")}
               onExport={() => openDialog("export")}
               onPause={() => void pauseActive(selectedSession.id)}
@@ -1640,6 +1641,7 @@ interface SessionHeaderProps {
   detailQuery: string;
   disabled: boolean;
   hasActiveSession: boolean;
+  isActiveSession: boolean;
   session: SessionEntity;
   onDelete: () => void;
   onExport: () => void;
@@ -1655,6 +1657,7 @@ function SessionHeader({
   detailQuery,
   disabled,
   hasActiveSession,
+  isActiveSession,
   onDelete,
   onExport,
   onPause,
@@ -1667,8 +1670,10 @@ function SessionHeader({
 }: SessionHeaderProps) {
   const liveSessionCanStop =
     isLiveInput(session.inputKind) &&
+    (isActiveSession || session.status === "paused") &&
     ["preparing", "running", "pausing", "paused", "stopping"].includes(session.status);
   const resumable = canResumeSession(session);
+  const pausable = isActiveSession && pausableStatuses.includes(session.status);
 
   return (
     <header className="session-header">
@@ -1677,7 +1682,7 @@ function SessionHeader({
           <h1>{session.title}</h1>
         </div>
         <div className="header-actions">
-          {(pausableStatuses.includes(session.status) || resumable) && (
+          {(pausable || resumable) && (
             <>
               {resumable ? (
                 <button
@@ -1726,7 +1731,7 @@ function SessionHeader({
               </svg>
             </button>
           )}
-          {(pausableStatuses.includes(session.status) || resumable || liveSessionCanStop) && (
+          {(pausable || resumable || liveSessionCanStop) && (
             <span aria-hidden="true" className="header-action-spacer" />
           )}
           <button className="secondary-button export-button" onClick={onExport} type="button">

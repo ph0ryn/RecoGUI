@@ -181,13 +181,13 @@ describe("sessionStateReducer", () => {
     expect(reconciled.activeSessionId).toBeUndefined();
   });
 
-  it("infers the active session from a running snapshot when its id is omitted", () => {
+  it("keeps another interface's running history separate from the active session", () => {
     const state = sessionStateReducer(initialSessionState, {
       sessions: [summary({ inputKind: "file", status: "running" })],
       type: "bootstrap",
     });
 
-    expect(state.activeSessionId).toBe("session-1");
+    expect(state.activeSessionId).toBeUndefined();
   });
 
   it("preserves loaded detail when a summary page is merged", () => {
@@ -208,6 +208,22 @@ describe("sessionStateReducer", () => {
       segmentsLoaded: true,
       title: "Renamed",
     });
+  });
+
+  it("reloads a cached transcript when a snapshot reports new external segments", () => {
+    const state = sessionStateReducer(
+      sessionStateReducer(initialSessionState, {
+        sessions: [detail()],
+        type: "bootstrap",
+      }),
+      {
+        sessions: [summary({ rowVersion: "2", segmentCount: 2, status: "completed" })],
+        type: "bootstrap",
+      },
+    );
+
+    expect(state.sessionsById["session-1"]!.segmentsLoaded).toBe(false);
+    expect(state.sessionsById["session-1"]!.segments).toEqual([segment(1)]);
   });
 
   it("renames a session without dropping its loaded transcript", () => {

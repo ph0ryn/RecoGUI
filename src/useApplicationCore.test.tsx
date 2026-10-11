@@ -49,6 +49,35 @@ function renderHarness(
 }
 
 describe("useApplicationCore", () => {
+  it("refreshes externally saved history on focus and removes the listener on unmount", async () => {
+    const getSnapshot = vi
+      .fn<() => Promise<Snapshot>>()
+      .mockResolvedValueOnce({ sequence: "0", value: "initial" })
+      .mockResolvedValue({ sequence: "0", value: "CLI history" });
+    const onSnapshot = vi.fn();
+    const rendered = renderHarness(
+      {
+        getSnapshot,
+        subscribe: () => Promise.resolve(() => undefined),
+      },
+      { onError: vi.fn(), onEvent: vi.fn(), onSnapshot },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(onSnapshot).toHaveBeenLastCalledWith({ sequence: "0", value: "CLI history" });
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+    rendered.unmount();
+    window.dispatchEvent(new Event("focus"));
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+  });
+
   it("subscribes before fetching and applies buffered contiguous events", async () => {
     let emit: (event: Event) => void = () => undefined;
     const snapshot = deferred<Snapshot>();
