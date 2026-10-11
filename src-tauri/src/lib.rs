@@ -4,6 +4,7 @@ mod application_commands;
 pub mod application_core;
 mod audio_capture;
 pub mod bindings;
+pub mod cli;
 mod native_export;
 mod paths;
 mod system_sleep;
@@ -14,6 +15,10 @@ use app_events::TauriEventSink;
 use application_core::{ApplicationCore, ApplicationCoreConfig};
 use paths::AppPaths;
 use tauri::{Manager, WindowEvent};
+
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -81,6 +86,6 @@ pub fn run() {
             }
         })
         .invoke_handler(invoke_contract.invoke_handler())
-        .run(tauri::generate_context!())
+        .run(app_context())
         .expect("error while running Tauri application");
 }

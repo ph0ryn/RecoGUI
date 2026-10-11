@@ -46,6 +46,22 @@ RecoGUI itself does not require Python or `uv` at runtime. End users do not need
 
 Each cached GGUF quantization appears as a separate model entry. RecoGUI pairs it with `mmproj-<GGUF filename>` in the same snapshot, or with that snapshot's only Qwen3-ASR projector. Missing or ambiguous projectors produce an error.
 
+### CLI
+
+The release also includes `reco-cli`, an independent interface that shares the Rust application core and SQLite history with the GUI. It can transcribe files, print the full history as JSON, and export one or more sessions in every GUI format. Transcription runs directly through the shared pipeline and store; it does not enter the GUI's persistent queue. The process shuts down its local `llama-server` after success, failure, or `Ctrl+C`.
+
+```sh
+alias reco-cli='/Applications/RecoGUI.app/Contents/MacOS/reco-cli'
+
+reco-cli transcribe audio.wav --language Japanese --export srt --output audio.srt
+reco-cli history
+reco-cli export SESSION_ID --format json --output transcript.json
+```
+
+If `--model` is omitted, the CLI uses the saved GUI model selection. Supplying `--model` also updates that saved selection. `history` prints all stored sessions, including their IDs. Supported formats are `txt`, `timestampedTxt`, `markdown`, `json`, `srt`, and `vtt`; exporting multiple session IDs creates a ZIP archive.
+
+The GUI and CLI may run at the same time. Each process owns its own `llama-server` and model memory. CLI sessions appear when the GUI regains focus; active sessions are controlled by the interface that started them. Startup recovery marks unfinished sessions on the next launch after all interfaces have closed; recovering a crash while another interface is still running is not supported.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -98,6 +114,7 @@ The development app uses the same Rust ASR engine as a release build. Changes to
 pnpm verify
 pnpm build
 pnpm exec tauri build --target aarch64-apple-darwin
+cargo build --locked --manifest-path src-tauri/Cargo.toml --bin reco-cli
 ```
 
 `pnpm build` creates a local build without a distribution bundle. See [`package.json`](package.json) for individual checks.
