@@ -1,8 +1,8 @@
-import type { EngineSnapshot } from "./types";
+import type { EngineSnapshot } from "../types";
 
 const now = Date.now();
 
-export const mockSnapshot: EngineSnapshot = {
+export const demoSnapshot: EngineSnapshot = {
   activeSessionId: "session-live",
   model: {
     selected: {

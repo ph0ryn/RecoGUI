@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { recoBridge } from "../../bridge";
+import { recoBridge } from "../../gateways/recoGateway";
 
 import type { EngineSnapshot, HistoryPage, HistoryQuery } from "../../types";
 

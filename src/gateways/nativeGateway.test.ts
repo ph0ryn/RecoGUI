@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { recoBridge } from "./bridge";
+import { nativeGateway } from "./nativeGateway";
 
-import type { AppEvent, SessionDetail } from "./generated/bindings";
+import type { AppEvent, SessionDetail } from "../generated/bindings";
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -76,19 +76,18 @@ const queue = {
 };
 
 beforeEach(() => {
-  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
   tauriMocks.invoke.mockReset();
   tauriMocks.listener = undefined;
   tauriMocks.unlisten.mockReset();
 });
 
-describe("recoBridge", () => {
+describe("nativeGateway", () => {
   it("lists microphone inputs through the typed native command", async () => {
     tauriMocks.invoke.mockResolvedValue([
       { channels: 1, id: "builtin-uid", isDefault: true, name: "MacBookのマイク" },
     ]);
 
-    await expect(recoBridge.listAudioInputs()).resolves.toEqual([
+    await expect(nativeGateway.listAudioInputs()).resolves.toEqual([
       { channels: 1, id: "builtin-uid", isDefault: true, name: "MacBookのマイク" },
     ]);
 
@@ -98,13 +97,13 @@ describe("recoBridge", () => {
   it("starts microphone and system audio with distinct live sources", async () => {
     tauriMocks.invoke.mockResolvedValue({ ...sessionDetail(), inputKind: "microphone" });
 
-    await recoBridge.startSession({
+    await nativeGateway.startSession({
       deviceId: "builtin-uid",
       inputKind: "microphone",
       language: "Japanese",
     });
 
-    await recoBridge.startSession({ inputKind: "systemAudio", language: null });
+    await nativeGateway.startSession({ inputKind: "systemAudio", language: null });
 
     expect(tauriMocks.invoke).toHaveBeenNthCalledWith(1, "session_start", {
       input: {
@@ -120,7 +119,7 @@ describe("recoBridge", () => {
   });
 
   it("rejects file sessions before invoking the native core", async () => {
-    await expect(recoBridge.startSession({ inputKind: "file", language: null })).rejects.toThrow(
+    await expect(nativeGateway.startSession({ inputKind: "file", language: null })).rejects.toThrow(
       "Files must be added through the queue",
     );
 
@@ -142,7 +141,7 @@ describe("recoBridge", () => {
       state: { error: null, selected: null, status: "unselected" },
     });
 
-    await expect(recoBridge.listModels()).resolves.toMatchObject({
+    await expect(nativeGateway.listModels()).resolves.toMatchObject({
       models: [{ repoId: "owner/model", revision: "revision" }],
     });
 
@@ -154,7 +153,7 @@ describe("recoBridge", () => {
       status: "ready",
     });
 
-    await recoBridge.selectModel({ repoId: "owner/model", revision: "revision" });
+    await nativeGateway.selectModel({ repoId: "owner/model", revision: "revision" });
 
     expect(tauriMocks.invoke).toHaveBeenLastCalledWith("model_select", {
       input: { repoId: "owner/model", revision: "revision" },
@@ -178,8 +177,8 @@ describe("recoBridge", () => {
         }),
     );
 
-    const first = recoBridge.listModels();
-    const second = recoBridge.listModels();
+    const first = nativeGateway.listModels();
+    const second = nativeGateway.listModels();
 
     expect(tauriMocks.invoke).toHaveBeenCalledTimes(1);
     resolveModelList(response);
@@ -213,13 +212,13 @@ describe("recoBridge", () => {
       recoverable: true,
     });
 
-    await expect(recoBridge.listModels()).rejects.toThrow("ASR engine could not start.");
+    await expect(nativeGateway.listModels()).rejects.toThrow("ASR engine could not start.");
   });
 
   it("opens the native file dialog and maps the canonical queue snapshot", async () => {
     tauriMocks.invoke.mockResolvedValue({ canceled: false, queue });
 
-    await expect(recoBridge.addFiles(null)).resolves.toEqual({
+    await expect(nativeGateway.addFiles(null)).resolves.toEqual({
       canceled: false,
       queue: expect.objectContaining({ revision: "4" }),
     });
@@ -232,7 +231,7 @@ describe("recoBridge", () => {
   it("keeps an accepted export running until the finished event arrives", async () => {
     tauriMocks.invoke.mockResolvedValue({ canceled: false, operationId: "export-1" });
 
-    await expect(recoBridge.exportSessions(["session-1"], "txt", "Audio")).resolves.toEqual({
+    await expect(nativeGateway.exportSessions(["session-1"], "txt", "Audio")).resolves.toEqual({
       canceled: false,
       completed: false,
       operationId: "export-1",
@@ -246,7 +245,7 @@ describe("recoBridge", () => {
   it("sends a decimal revision with the complete queue order", async () => {
     tauriMocks.invoke.mockResolvedValue({ ...queue, items: [], revision: "8" });
 
-    await recoBridge.reorderQueue("7", ["queue-2", "queue-1"]);
+    await nativeGateway.reorderQueue("7", ["queue-2", "queue-1"]);
 
     expect(tauriMocks.invoke).toHaveBeenCalledWith("queue_reorder", {
       input: { expectedRevision: "7", itemIds: ["queue-2", "queue-1"] },
@@ -256,7 +255,7 @@ describe("recoBridge", () => {
   it("passes search, sort, filters and cursor together to the native history query", async () => {
     tauriMocks.invoke.mockResolvedValue({ items: [], nextCursor: null });
 
-    await recoBridge.searchHistory({
+    await nativeGateway.searchHistory({
       cursor: "longest-cursor",
       inputKind: "file",
       query: "term",
@@ -285,7 +284,7 @@ describe("recoBridge", () => {
       sequence: "12",
     });
 
-    const snapshot = await recoBridge.getSnapshot();
+    const snapshot = await nativeGateway.getSnapshot();
 
     expect(snapshot.activeSessionId).toBe("session-1");
 
@@ -314,11 +313,11 @@ describe("recoBridge", () => {
         .mockResolvedValueOnce(sessionDetail("8"));
 
       if (operation === "deleteSessions") {
-        await recoBridge.deleteSessions(["session-1"]);
+        await nativeGateway.deleteSessions(["session-1"]);
       } else if (operation === "renameSession") {
-        await recoBridge.renameSession("session-1", "Renamed");
+        await nativeGateway.renameSession("session-1", "Renamed");
       } else {
-        await recoBridge[operation]("session-1");
+        await nativeGateway[operation]("session-1");
       }
 
       expect(tauriMocks.invoke).toHaveBeenNthCalledWith(1, "history_get", {
@@ -346,7 +345,7 @@ describe("recoBridge", () => {
       .mockResolvedValueOnce(sessionDetail("2", 0, 500))
       .mockResolvedValueOnce(sessionDetail("2", 1, null));
 
-    const session = await recoBridge.getSession("session-1");
+    const session = await nativeGateway.getSession("session-1");
 
     expect(session.rowVersion).toBe("2");
     expect(session.segments.map(({ sequence }) => sequence)).toEqual([0, 1]);
@@ -364,7 +363,7 @@ describe("recoBridge", () => {
   it("maps the unified typed event without losing decimal sequence values", async () => {
     const handler = vi.fn();
 
-    await recoBridge.onApplicationEvent(handler);
+    await nativeGateway.onApplicationEvent(handler);
 
     tauriMocks.listener?.({
       payload: {
@@ -410,7 +409,7 @@ describe("recoBridge", () => {
       sequence: "42",
     });
 
-    await expect(recoBridge.getSnapshot()).resolves.toMatchObject({
+    await expect(nativeGateway.getSnapshot()).resolves.toMatchObject({
       activeSessionId: "session-1",
       nextCursor: "cursor",
       queue: { revision: "4" },

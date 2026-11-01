@@ -16,10 +16,10 @@ import {
 import packageMetadata from "../package.json";
 import "./App.css";
 import { loadAppPreferences, saveAppPreferences } from "./appPreferences";
-import { recoBridge } from "./bridge";
 import { messageFromUnknownError } from "./errorMessage";
 import { newestRevisionedValue } from "./eventSequence";
 import { useHistoryQuery } from "./features/history/useHistoryQuery";
+import { recoBridge } from "./gateways/recoGateway";
 import { initialSessionState, sessionStateReducer, type SessionEntity } from "./sessionState";
 import { useApplicationCore } from "./useApplicationCore";
 

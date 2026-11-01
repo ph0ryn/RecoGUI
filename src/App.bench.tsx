@@ -3,7 +3,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterAll, beforeAll, bench, expect, vi } from "vitest";
 
 import App from "./App";
-import { mockSnapshot } from "./mockData";
+import { demoSnapshot } from "./demo/snapshot";
 
 import type { ApplicationEvent } from "./types";
 
@@ -15,7 +15,7 @@ const bridge = vi.hoisted(() => ({
   onApplicationEvent: vi.fn(),
 }));
 
-vi.mock("./bridge", () => ({ recoBridge: bridge }));
+vi.mock("./gateways/recoGateway", () => ({ recoBridge: bridge }));
 
 let sequence = 0;
 let appendedSegments = 0;
@@ -41,7 +41,7 @@ beforeAll(async () => {
   });
 
   Element.prototype.scrollTo = vi.fn();
-  const snapshot = structuredClone(mockSnapshot);
+  const snapshot = structuredClone(demoSnapshot);
   const session = snapshot.sessions[0];
 
   if (!("segments" in session)) {
