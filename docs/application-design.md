@@ -44,8 +44,10 @@ close/sleep を直列化する。decode、resample、VAD、ASR、Export など�
 
 | コンポーネント | 所有する責務 |
 | --- | --- |
-| React | 表示、選択、検索 filter、focus、keyboard、transient UI state |
-| Tauri bridge | 生成済み typed command/event の公開、`app://event` の配信 |
+| React `app` | 描画 shell、単一購読と snapshot の同期、feature 間の調整、global keyboard/focus |
+| React `features` | 履歴 query、session entity、queue/Export/設定の controller、各画面と dialog |
+| TypeScript `gateways` | 共通契約、native DTO の変換、native/demo のデータ取得実装と起動時の選択 |
+| Tauri Desktop adapter | 生成済み typed command/event の公開、`app://event` の配信、window/sleep/native dialog |
 | Rust `ApplicationCore` | session/queue lifecycle、状態 CAS、model lease、pipeline、shutdown、sleep、Export orchestration |
 | Rust SQLite store | schema v5 の検証、専用 writer、read snapshot、履歴/検索/queue/model 設定、segment transaction |
 | Rust media pipeline | native file decode、microphone/systemAudio capture、normalizer、fingerprint、VAD、bounded ASR queue |
@@ -61,9 +63,17 @@ ASR engine は DB、queue、path、VAD asset、Export、Tauri、UI event を認�
 RecoGUI/
 ├── Cargo.toml / Cargo.lock      # Rust workspace と依存 version の正本
 ├── src/                         # React / TypeScript
-│   ├── features/history/        # query ごとの結果 ID・cursor・取得世代
+│   ├── App.tsx                  # 描画 shell
+│   ├── app/                     # 単一購読、同期、feature 間の調整
+│   ├── gateways/                # 共通契約、native DTO 変換、native/demo 実装
+│   ├── features/                # history/queue/sessions/capture/export/settings/lifecycle
+│   ├── shared/                  # UI 型、decimal sequence、dialog などの共通部品
+│   ├── demo/                    # browser preview 用データ
 │   └── generated/bindings.ts    # Specta が生成する tracked contract
 ├── crates/reco-core/src/         # Tauri 非依存の domain/store/media/actor/ASR/Export
+│   └── application_core/
+│       ├── core/                # 単一 actor の handle/queue/model/session/lifecycle 等
+│       └── store/               # 単一 writer の schema/queue/session/history 等
 ├── apps/cli/                    # 引数、標準入出力、CLI の path 解決
 ├── src-tauri/
 │   ├── src/                     # commands/events、window、sleep、dialog の adapter
@@ -73,9 +83,15 @@ RecoGUI/
 
 Desktop と CLI は `reco-core` へ依存し、core はどちらにも依存しない。DTO、`EventSink`、audio capture と Export も core が所有し、Tauri event envelope と dialog は Desktop に残す。CLI は Tauri context を生成せず、共通 application ID と実行ファイル相対の bundle resource を使う。`pnpm verify` は core/CLI を個別に compile してから workspace 全体を検証し、Desktop による dependency feature の統合に依存しないことを確認する。
 
-`ApplicationCore::suspend()` は session を drain して停止するが、runtime lock を保持する。`shutdown()` はプロセス終了用であり、停止完了後に lock を解放する。スリープ復帰で処理を自動再開しない。
+actor の [core](../crates/reco-core/src/application_core/core/mod.rs) と writer の [store](../crates/reco-core/src/application_core/store/mod.rs) は責務別の private module に分かれるが、actor と writer の数、mailbox、queue claim と segment 保存の transaction 境界は増やさない。`QueueRuntime` と `ModelRuntime` も同じ actor が所有する状態である。
 
-履歴 entity cache と query ごとの結果 ID・sort・cursor・取得世代は別に保持する。全文検索の結果集合と全履歴の並び順は backend が決め、取得済み本文で再判定しない。query 変更時は進行中ページ取得を無効化し、focus snapshot の default cursor を検索中の cursor に混ぜない。
+`ApplicationCore::suspend()` は session を drain して停止するが、runtime lock を保持する。`shutdown()` はプロセス終了用であり、戻ってきた model worker の解放と非同期 cleanup を含む停止完了後に lock を解放する。スリープ復帰で処理を自動再開しない。
+
+フロントの [app coordinator](../src/app/useRecoApplication.ts) は module scope の単一購読を使い、[同期 hook](../src/app/useApplicationCore.ts) が subscribe-before-snapshot、sequence gap の再同期と古い取得世代の破棄を管理する。[gateway](../src/gateways/recoGateway.ts) は native/demo のデータ取得実装を起動時に一度だけ選び、native の失敗を demo データへの切替で隠さない。
+
+履歴 entity cache と query ごとの結果 ID・sort・cursor・取得世代は別に保持する。全文検索の結果集合と全履歴の並び順は backend が決め、取得済み本文で再判定しない。query 変更時は進行中ページ取得を無効化し、focus snapshot の default cursor を検索中の cursor に混ぜない。GUI の active ownership は local snapshot、明示的な開始、local lifecycle event で決め、外部 CLI の running session を履歴や詳細から読んだだけでは取得しない。
+
+[native adapter](<../src/gateways/nativeGateway.ts>) は詳細の全ページを同じ row version で取得する。未取得ページがある active snapshot を全文取得済みとは扱わない。pause/stop/resume/rename/delete の CAS 用 version 取得では本文全体を読み直さず、最小ページで最新の row version を取得する。
 
 ONNX asset の SHA-256 は起動時に検証する。Rust 側の resource から直接読み、Application Support へコピーしない。
 ASR runtime とモデルは外部依存とし、app bundle に同梱しない。
