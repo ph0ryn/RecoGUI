@@ -14,7 +14,7 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation", "std"] }
 objc2-core-audio-types = "0.3.2"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSArray", "NSDictionary", "NSNotification", "NSOperation", "NSUUID"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSArray", "NSDictionary", "NSNotification", "NSObject", "NSOperation", "NSString", "NSUUID", "NSValue"] }
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-native", "api-24"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json"] }
 rfd = "0.15"

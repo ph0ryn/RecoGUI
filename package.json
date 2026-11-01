@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tauri build --no-bundle",
-    "check:architecture": "node scripts/checkArchitecture.mjs",
+    "check:architecture": "node scripts/checkArchitecture.mjs && cargo check --locked -p reco-core --all-targets && cargo check --locked -p reco-cli --all-targets",
     "check:bindings": "cargo run --quiet --manifest-path src-tauri/Cargo.toml --example generate-bindings -- --check src/generated/bindings.ts",
     "dev": "tauri dev",
     "fix": "pnpm --aggregate-output /^fix:/",
