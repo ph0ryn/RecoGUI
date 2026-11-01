@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 use crate::{
     api_types as api,
     app_events::EventSink,
-    application_core::{ApplicationCore, ApplicationCoreConfig, domain::LifecycleStopReason},
+    application_core::{ApplicationCore, ApplicationCoreConfig},
     paths::AppPaths,
 };
 
@@ -190,7 +190,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
                     }
                 }
             };
-            let shutdown = core.shutdown(LifecycleStopReason::AppQuit).await;
+            let shutdown = core.shutdown().await;
             if let Err(error) = shutdown {
                 return Err(format!("shutdown failed: {error}; command result: {result:?}").into());
             }

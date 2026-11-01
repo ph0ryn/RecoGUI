@@ -276,10 +276,7 @@ pub async fn host_resolve_close(
     match input {
         CloseResolution::Cancel => Ok(()),
         CloseResolution::StopAndQuit => {
-            match core
-                .shutdown(crate::application_core::domain::LifecycleStopReason::AppQuit)
-                .await
-            {
+            match core.shutdown().await {
                 Ok(()) => app.exit(0),
                 Err(error) => {
                     let app_error = contract::app_error(&error);

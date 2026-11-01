@@ -318,9 +318,22 @@ impl ApplicationCore {
             .await
     }
 
-    pub async fn shutdown(&self, reason: LifecycleStopReason) -> Result<(), CoreError> {
-        self.request(|reply| CoreCommand::Shutdown { reason, reply })
-            .await
+    /// Drain current work for system sleep without ending this runtime's ownership.
+    pub async fn suspend(&self) -> Result<(), CoreError> {
+        self.request(|reply| CoreCommand::Shutdown {
+            reason: LifecycleStopReason::SystemSleep,
+            reply,
+        })
+        .await
+    }
+
+    /// Drain current work and release process-level recovery protection before exit.
+    pub async fn shutdown(&self) -> Result<(), CoreError> {
+        self.request(|reply| CoreCommand::Shutdown {
+            reason: LifecycleStopReason::AppQuit,
+            reply,
+        })
+        .await
     }
 
     pub async fn report_close_failure(&self, error: api::AppError) -> Result<(), CoreError> {
@@ -2285,7 +2298,9 @@ impl CoreActor {
             && self.model_list_reply.is_none()
             && self.resume_preparation.is_none()
         {
-            self.runtime_guard = None;
+            if matches!(reason, LifecycleStopReason::AppQuit) {
+                self.runtime_guard = None;
+            }
             respond(reply, Ok(()));
         } else {
             self.shutdown = Some(ShutdownState { reason, reply });
@@ -2300,8 +2315,9 @@ impl CoreActor {
             && self.resume_preparation.is_none()
             && let Some(shutdown) = self.shutdown.take()
         {
-            let _ = shutdown.reason;
-            self.runtime_guard = None;
+            if matches!(shutdown.reason, LifecycleStopReason::AppQuit) {
+                self.runtime_guard = None;
+            }
             respond(shutdown.reply, Ok(()));
         }
     }
@@ -2766,8 +2782,8 @@ mod tests {
             })
             .await;
         assert!(matches!(rename, Err(CoreError::InvalidState { .. })));
-        second.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
-        first.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        second.shutdown().await.unwrap();
+        first.shutdown().await.unwrap();
         let next = ApplicationCore::start(config, Arc::new(NoopEventSink))
             .await
             .unwrap();
@@ -2784,7 +2800,65 @@ mod tests {
             session.summary.status,
             api::SessionStatus::Abandoned
         ));
-        next.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        next.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn sleep_keeps_runtime_ownership_until_process_shutdown() {
+        let temporary = tempfile::tempdir().unwrap();
+        let config = ApplicationCoreConfig {
+            database_path: temporary.path().join("reco.sqlite3"),
+            vad_asset: temporary.path().join("unused-vad.onnx"),
+        };
+        let core = ApplicationCore::start(config.clone(), Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        core.suspend().await.unwrap();
+        // Simulate a new session after wake without requiring audio hardware or a model.
+        let store = Store::open(&config.database_path).unwrap();
+        store
+            .create_session(NewSession {
+                session_id: "after-wake".into(),
+                source_kind: SourceKind::File,
+                source_display_name: "audio.wav".into(),
+                source_fingerprint: Some("fingerprint".into()),
+                source_path: Some("/audio.wav".into()),
+                source_device_id: None,
+                model: "fixture/model".into(),
+                model_revision: Some("revision".into()),
+                language: None,
+                title: "After wake".into(),
+                config: pipeline_config_for_model(Some("fixture.gguf".into()))
+                    .unwrap()
+                    .persisted,
+            })
+            .await
+            .unwrap();
+        let cli = ApplicationCore::start(config.clone(), Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        let query = api::HistoryDetailQuery {
+            session_id: "after-wake".into(),
+            segment_offset: 0,
+            segment_limit: 1,
+            expected_row_version: None,
+        };
+        let session = cli.history_get(query.clone()).await.unwrap();
+        assert!(matches!(
+            session.summary.status,
+            api::SessionStatus::Preparing
+        ));
+        cli.shutdown().await.unwrap();
+        core.shutdown().await.unwrap();
+        let next = ApplicationCore::start(config, Arc::new(NoopEventSink))
+            .await
+            .unwrap();
+        let recovered = next.history_get(query).await.unwrap();
+        assert!(matches!(
+            recovered.summary.status,
+            api::SessionStatus::Abandoned
+        ));
+        next.shutdown().await.unwrap();
     }
 
     #[test]
@@ -2853,7 +2927,7 @@ mod tests {
         assert_eq!(after.summary.row_version, before.summary.row_version);
         assert!(matches!(after.summary.status, api::SessionStatus::Paused));
         assert_eq!(after.segments[0].text, before.segments[0].text);
-        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        core.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -2940,7 +3014,7 @@ mod tests {
             })
             .await
             .unwrap();
-        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        core.shutdown().await.unwrap();
         assert!(matches!(completed.status, api::SessionStatus::Completed));
         assert_eq!(
             detail.segments.len(),
@@ -3096,7 +3170,7 @@ mod tests {
         })
         .await
         .expect("resumed file did not finish");
-        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        core.shutdown().await.unwrap();
         assert!(matches!(
             completed.summary.status,
             api::SessionStatus::Completed
@@ -3227,6 +3301,6 @@ mod tests {
                 .iter()
                 .all(|segment| segment.language == "Japanese")
         );
-        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        core.shutdown().await.unwrap();
     }
 }

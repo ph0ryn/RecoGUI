@@ -270,7 +270,7 @@ mod tests {
     use crate::{
         api_types as api,
         app_events::EventSink,
-        application_core::{ApplicationCore, ApplicationCoreConfig, domain::LifecycleStopReason},
+        application_core::{ApplicationCore, ApplicationCoreConfig},
     };
     use std::sync::Arc;
 
@@ -336,7 +336,7 @@ mod tests {
         );
         core.model_list().await.unwrap();
         core.model_select(reference.clone()).await.unwrap();
-        core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+        core.shutdown().await.unwrap();
 
         let model_path = cache_directory()
             .unwrap()
@@ -356,7 +356,7 @@ mod tests {
             assert_eq!(selected.revision, reference.revision);
             assert_eq!(selected.file_name, reference.file_name);
             assert_eq!(model.error.is_some(), expected == api::ModelStatus::Error);
-            core.shutdown(LifecycleStopReason::AppQuit).await.unwrap();
+            core.shutdown().await.unwrap();
             match expected {
                 api::ModelStatus::Ready => fs::remove_file(&model_path).unwrap(),
                 api::ModelStatus::Unavailable => fs::write(&model_path, b"invalid GGUF").unwrap(),

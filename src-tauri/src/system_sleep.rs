@@ -1,4 +1,4 @@
-use crate::application_core::{ApplicationCore, domain::LifecycleStopReason};
+use crate::application_core::ApplicationCore;
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -12,7 +12,7 @@ mod macos {
     use objc2_app_kit::{NSWorkspace, NSWorkspaceWillSleepNotification};
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
 
-    use super::{ApplicationCore, LifecycleStopReason};
+    use super::ApplicationCore;
 
     thread_local! {
         static SLEEP_OBSERVER: RefCell<Option<WorkspaceSleepObserver>> = const { RefCell::new(None) };
@@ -37,7 +37,9 @@ mod macos {
         let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
             let core = core.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = core.shutdown(LifecycleStopReason::SystemSleep).await;
+                if let Err(error) = core.suspend().await {
+                    eprintln!("failed to suspend transcription: {error}");
+                }
             });
         });
         // SAFETY: AppKit supplies this notification and callback argument.

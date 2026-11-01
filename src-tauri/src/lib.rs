@@ -56,21 +56,16 @@ pub fn run() {
                 let core = window.state::<ApplicationCore>().inner().clone();
                 tauri::async_runtime::spawn(async move {
                     match core.request_close().await {
-                        Ok(true) => {
-                            match core
-                                .shutdown(application_core::domain::LifecycleStopReason::AppQuit)
-                                .await
-                            {
-                                Ok(()) => app.exit(0),
-                                Err(error) => {
-                                    let _ = core
-                                        .report_close_failure(
-                                            application_core::contract::app_error(&error),
-                                        )
-                                        .await;
-                                }
+                        Ok(true) => match core.shutdown().await {
+                            Ok(()) => app.exit(0),
+                            Err(error) => {
+                                let _ = core
+                                    .report_close_failure(application_core::contract::app_error(
+                                        &error,
+                                    ))
+                                    .await;
                             }
-                        }
+                        },
                         Ok(false) => {}
                         Err(error) => {
                             if core
