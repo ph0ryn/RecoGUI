@@ -19,6 +19,7 @@ import { loadAppPreferences, saveAppPreferences } from "./appPreferences";
 import { recoBridge } from "./bridge";
 import { messageFromUnknownError } from "./errorMessage";
 import { newestRevisionedValue } from "./eventSequence";
+import { useHistoryQuery } from "./features/history/useHistoryQuery";
 import { initialSessionState, sessionStateReducer, type SessionEntity } from "./sessionState";
 import { useApplicationCore } from "./useApplicationCore";
 
@@ -151,19 +152,6 @@ function dayGroup(isoDate: string): string {
   return new Intl.DateTimeFormat("ja-JP", { day: "numeric", month: "long" }).format(value);
 }
 
-function matchesSession(session: SessionEntity, query: string): boolean {
-  const normalized = query.trim().toLocaleLowerCase("ja-JP");
-
-  if (!normalized) return true;
-
-  return [
-    session.title,
-    session.inputName,
-    session.snippet ?? "",
-    ...session.segments.map(({ text }) => text),
-  ].some((value) => value.toLocaleLowerCase("ja-JP").includes(normalized));
-}
-
 function getSnippet(session: SessionEntity, query: string): string | undefined {
   if (!query.trim()) return session.snippet;
   const segment = session.segments.find(({ text }) =>
@@ -201,8 +189,7 @@ function App() {
   const [inputFilter, setInputFilter] = useState<"all" | InputKind>("all");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "longest">("newest");
   const [isLoading, setIsLoading] = useState(true);
-  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
-  const [nextCursor, setNextCursor] = useState<string>();
+  const [historySnapshot, setHistorySnapshot] = useState<EngineSnapshot>();
   const [fatalError, setFatalError] = useState<string>();
   const [dialog, setDialog] = useState<
     "new" | "rename" | "delete" | "export" | "settings" | "close" | "forceClose" | null
@@ -260,23 +247,48 @@ function App() {
     });
   }, [dialog, selectedDeviceId]);
 
+  const history = useHistoryQuery(
+    {
+      inputKind: inputFilter === "all" ? undefined : inputFilter,
+      limit: 50,
+      query,
+      sort: sortOrder,
+      status: statusFilter === "all" ? undefined : statusFilter,
+    },
+    historySnapshot,
+    {
+      onError: (append) =>
+        setToast(append ? "続きの履歴を読み込めませんでした。" : "履歴を読み込めませんでした。"),
+      onPage: (page) => dispatchSessions({ sessions: page.items, type: "historyPageLoaded" }),
+    },
+  );
+  const { isLoading: isHistoryLoading, nextCursor, loadMore: loadMoreHistory } = history;
   const orderedSessions = useMemo(() => {
-    return [...sessions]
-      .filter((session) => statusFilter === "all" || session.status === statusFilter)
-      .filter((session) => inputFilter === "all" || session.inputKind === inputFilter)
-      .filter((session) => matchesSession(session, query))
-      .sort((left, right) => {
-        if (sortOrder === "longest") return right.durationMs - left.durationMs;
-        const delta = Date.parse(right.startedAt) - Date.parse(left.startedAt);
-
-        return sortOrder === "newest" ? delta : -delta;
-      });
-  }, [inputFilter, query, sessions, sortOrder, statusFilter]);
+    const ids = [...history.ids];
+    if (
+      activeSessionId &&
+      !query.trim() &&
+      inputFilter === "all" &&
+      statusFilter === "all" &&
+      !ids.includes(activeSessionId)
+    ) {
+      ids.unshift(activeSessionId);
+    }
+    return ids
+      .map((id) => sessionState.sessionsById[id])
+      .filter((session): session is SessionEntity => session !== undefined);
+  }, [activeSessionId, history.ids, inputFilter, query, sessionState.sessionsById, statusFilter]);
 
   const activeSession = sessions.find(({ id }) => id === activeSessionId);
   const selectedSessions = sessions.filter(({ id }) => selectedIds.has(id));
   const selectedSession = selectedSessions.length === 1 ? selectedSessions[0] : undefined;
   const displayGroups = useMemo(() => {
+    if (sortOrder === "longest") {
+      return [["長い順", orderedSessions.filter(({ id }) => id !== activeSessionId)]] as [
+        string,
+        SessionEntity[],
+      ][];
+    }
     const groups = new Map<string, SessionEntity[]>();
 
     for (const session of orderedSessions.filter(({ id }) => id !== activeSessionId)) {
@@ -286,7 +298,7 @@ function App() {
     }
 
     return [...groups.entries()];
-  }, [activeSessionId, orderedSessions]);
+  }, [activeSessionId, orderedSessions, sortOrder]);
   const selectableSessions = useMemo(
     () => [
       ...(activeSession && orderedSessions.some(({ id }) => id === activeSession.id)
@@ -314,42 +326,6 @@ function App() {
   const selectedAudioInputLabel = selectedAudioInput
     ? `${selectedAudioInput.name}${selectedAudioInput.isDefault ? " (システム既定)" : ""}`
     : "入力デバイスなし";
-
-  useEffect(() => {
-    if (isLoading) return;
-    let alive = true;
-    const timeout = window.setTimeout(() => {
-      setIsHistoryLoading(true);
-      const historyRequest = query.trim()
-        ? recoBridge.searchHistory({
-            inputKind: inputFilter === "all" ? undefined : inputFilter,
-            limit: 50,
-            query,
-            status: statusFilter === "all" ? undefined : statusFilter,
-          })
-        : recoBridge.listHistory({
-            inputKind: inputFilter === "all" ? undefined : inputFilter,
-            limit: 50,
-            status: statusFilter === "all" ? undefined : statusFilter,
-          });
-
-      void historyRequest
-        .then((page) => {
-          if (!alive) return;
-          dispatchSessions({ sessions: page.items, type: "historyPageLoaded" });
-          setNextCursor(page.nextCursor);
-        })
-        .catch(() => setToast("履歴を読み込めませんでした。"))
-        .finally(() => {
-          if (alive) setIsHistoryLoading(false);
-        });
-    }, 300);
-
-    return () => {
-      alive = false;
-      window.clearTimeout(timeout);
-    };
-  }, [activeSessionId, inputFilter, isLoading, query, statusFilter]);
 
   useEffect(() => {
     if (selectedIds.size === 1) {
@@ -541,7 +517,7 @@ function App() {
       type: "bootstrap",
     });
     setModel(snapshot.model);
-    setNextCursor(snapshot.nextCursor);
+    setHistorySnapshot(snapshot);
     setIsLoading(false);
     const savedId = localStorage.getItem("reco.lastSessionId");
     const initialId = snapshot.sessions.some(({ id }) => id === savedId)
@@ -554,6 +530,7 @@ function App() {
   function handleApplicationEvent(message: ApplicationEvent): void {
     switch (message.type) {
       case "session.upserted":
+        history.refresh();
         dispatchSessions({ sessions: [message.session], type: "historyPageLoaded" });
         dispatchSessions({
           characterCount: message.session.characterCount,
@@ -588,6 +565,7 @@ function App() {
         }
         return;
       case "sessions.deleted":
+        history.refresh();
         dispatchSessions({ sessionIds: message.sessionIds, type: "sessionsDeleted" });
         return;
       case "queue.changed":
@@ -708,29 +686,6 @@ function App() {
     setPaneWidth((current) =>
       Math.max(280, Math.min(420, current + (event.key === "ArrowRight" ? 10 : -10))),
     );
-  }
-
-  async function loadMoreHistory(): Promise<void> {
-    if (!nextCursor || isHistoryLoading) return;
-    setIsHistoryLoading(true);
-    try {
-      const historyQuery = {
-        cursor: nextCursor,
-        inputKind: inputFilter === "all" ? undefined : inputFilter,
-        limit: 50,
-        status: statusFilter === "all" ? undefined : statusFilter,
-      };
-      const page = query.trim()
-        ? await recoBridge.searchHistory({ ...historyQuery, query })
-        : await recoBridge.listHistory(historyQuery);
-
-      dispatchSessions({ append: true, sessions: page.items, type: "historyPageLoaded" });
-      setNextCursor(page.nextCursor);
-    } catch {
-      setToast("続きの履歴を読み込めませんでした。");
-    } finally {
-      setIsHistoryLoading(false);
-    }
   }
 
   async function startSession(inputKind: InputKind): Promise<void> {
@@ -1171,18 +1126,20 @@ function App() {
           aria-multiselectable="true"
         >
           {isLoading && <HistorySkeleton />}
-          {!isLoading && activeSession && matchesSession(activeSession, query) && (
-            <section aria-labelledby="active-heading" className="history-group active-group">
-              <h2 id="active-heading">処理中</h2>
-              <HistoryRow
-                query={query}
-                selected={selectedIds.has(activeSession.id)}
-                session={activeSession}
-                onContextMenu={(event) => openHistoryContextMenu(event, activeSession)}
-                onSelect={(event) => selectSession(activeSession, event.metaKey, event.shiftKey)}
-              />
-            </section>
-          )}
+          {!isLoading &&
+            activeSession &&
+            orderedSessions.some(({ id }) => id === activeSession.id) && (
+              <section aria-labelledby="active-heading" className="history-group active-group">
+                <h2 id="active-heading">処理中</h2>
+                <HistoryRow
+                  query={query}
+                  selected={selectedIds.has(activeSession.id)}
+                  session={activeSession}
+                  onContextMenu={(event) => openHistoryContextMenu(event, activeSession)}
+                  onSelect={(event) => selectSession(activeSession, event.metaKey, event.shiftKey)}
+                />
+              </section>
+            )}
           {!isLoading &&
             displayGroups.map(([group, items]) => (
               <section aria-labelledby={`group-${group}`} className="history-group" key={group}>

@@ -22,6 +22,7 @@ import type {
   ExportFormat,
   ExportResult,
   HistoryPage,
+  HistoryQuery,
   InputKind,
   ModelList,
   ModelReference,
@@ -38,14 +39,6 @@ interface StartSessionInput {
   inputKind: InputKind;
   inputName?: string;
   language: string | null;
-}
-
-interface HistoryQuery {
-  cursor?: string;
-  inputKind?: InputKind;
-  limit?: number;
-  query?: string;
-  status?: SessionStatus;
 }
 
 function hasTauriRuntime(): boolean {
@@ -243,7 +236,7 @@ function historyInput(query: HistoryQuery) {
     inputKinds,
     limit: query.limit ?? 50,
     query: query.query?.trim() || null,
-    sort: "newest" as const,
+    sort: query.sort ?? "newest",
     statuses,
   };
 }

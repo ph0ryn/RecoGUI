@@ -1002,6 +1002,119 @@ describe("RecoGUI", () => {
     );
   });
 
+  it("uses backend search membership even when the match is in an unloaded segment", async () => {
+    const user = userEvent.setup();
+    const hit = {
+      ...structuredClone(mockSnapshot.sessions[1]),
+      id: "backend-hit",
+      snippet: "Unrelated first segment",
+      title: "Backend search result",
+    };
+
+    Reflect.deleteProperty(hit, "segments");
+    Reflect.deleteProperty(hit, "segmentsLoaded");
+    bridgeMocks.searchHistory.mockResolvedValue({ items: [hit] });
+    await renderLoadedApp();
+    await user.type(screen.getByRole("searchbox", { name: "履歴を検索" }), "later-body-match");
+    expect(
+      await screen.findByRole("option", { name: /Backend search result/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /プロジェクト定例/ })).not.toBeInTheDocument();
+  });
+
+  it("requests global sorting and preserves longest order across day groups", async () => {
+    const user = userEvent.setup();
+    const items = [
+      { durationMs: 100_000, id: "long-a", startedAt: "2026-07-20T02:00:00Z" },
+      { durationMs: 50_000, id: "long-b", startedAt: "2026-07-19T02:00:00Z" },
+      { durationMs: 10_000, id: "long-c", startedAt: "2026-07-20T01:00:00Z" },
+    ].map((item) => ({ ...structuredClone(mockSnapshot.sessions[1]), ...item, title: item.id }));
+
+    bridgeMocks.listHistory.mockImplementation((input: { sort?: string }) =>
+      Promise.resolve({
+        items: input.sort === "longest" ? items : structuredClone(mockSnapshot.sessions),
+      }),
+    );
+    await renderLoadedApp();
+    await user.click(screen.getByRole("button", { name: "履歴のフィルタと並び替え" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "並べ替え" }), "longest");
+    await screen.findByRole("option", { name: /long-a/ });
+    const ids = Array.from(document.querySelectorAll("[data-session-id]")).map((row) =>
+      row.getAttribute("data-session-id"),
+    );
+
+    expect(ids.filter((id) => id?.startsWith("long-"))).toEqual(["long-a", "long-b", "long-c"]);
+    expect(bridgeMocks.listHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: "longest" }),
+    );
+  });
+
+  it("ignores a previous query's delayed page and keeps the new query cursor", async () => {
+    const user = userEvent.setup();
+    let resolveOldPage: (page: {
+      items: typeof mockSnapshot.sessions;
+      nextCursor?: string;
+    }) => void = () => undefined;
+
+    bridgeMocks.listHistory.mockImplementation((input: { cursor?: string }) => {
+      if (input.cursor)
+        return new Promise((resolve) => {
+          resolveOldPage = resolve;
+        });
+      return Promise.resolve({
+        items: structuredClone(mockSnapshot.sessions),
+        nextCursor: "old-cursor",
+      });
+    });
+    const hit = {
+      ...structuredClone(mockSnapshot.sessions[1]),
+      id: "fresh-hit",
+      title: "Fresh search",
+    };
+    bridgeMocks.searchHistory.mockResolvedValue({ items: [hit], nextCursor: "fresh-cursor" });
+    await renderLoadedApp();
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
+    await user.type(screen.getByRole("searchbox", { name: "履歴を検索" }), "Fresh");
+    expect(screen.queryByRole("button", { name: "さらに読み込む" })).not.toBeInTheDocument();
+    await screen.findByRole("option", { name: /Fresh search/ });
+    resolveOldPage({
+      items: [{ ...hit, id: "stale-hit", title: "Fresh stale result" }],
+      nextCursor: "stale-cursor",
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("option", { name: /Fresh stale result/ })).not.toBeInTheDocument(),
+    );
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
+    expect(bridgeMocks.searchHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "fresh-cursor" }),
+    );
+  });
+
+  it("refreshes the current search instead of using a focus snapshot's default cursor", async () => {
+    bridgeMocks.getSnapshot.mockClear();
+    const user = userEvent.setup();
+    const hit = {
+      ...structuredClone(mockSnapshot.sessions[1]),
+      id: "search-hit",
+      title: "Focus search",
+    };
+
+    bridgeMocks.searchHistory.mockResolvedValue({ items: [hit], nextCursor: "search-cursor" });
+    await renderLoadedApp();
+    await user.type(screen.getByRole("searchbox", { name: "履歴を検索" }), "Focus");
+    await screen.findByRole("option", { name: /Focus search/ });
+    bridgeMocks.getSnapshot.mockResolvedValue({
+      ...structuredClone(mockSnapshot),
+      nextCursor: "default-cursor",
+    });
+    fireEvent.focus(window);
+    await waitFor(() => expect(bridgeMocks.getSnapshot).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
+    expect(bridgeMocks.searchHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "search-cursor" }),
+    );
+  });
+
   it("opens history filters from the toolbar and keeps the selected filter", async () => {
     const user = userEvent.setup();
 
@@ -1196,11 +1309,15 @@ describe("RecoGUI", () => {
       ...structuredClone(mockSnapshot),
       nextCursor: "cursor-1",
     });
+    bridgeMocks.listHistory.mockResolvedValueOnce({
+      items: structuredClone(mockSnapshot.sessions),
+      nextCursor: "cursor-1",
+    });
     bridgeMocks.listHistory.mockResolvedValue({ items: [], nextCursor: undefined });
     const user = userEvent.setup();
 
     await renderLoadedApp();
-    await user.click(screen.getByRole("button", { name: "さらに読み込む" }));
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
 
     expect(bridgeMocks.listHistory).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: "cursor-1" }),

@@ -253,6 +253,29 @@ describe("recoBridge", () => {
     });
   });
 
+  it("passes search, sort, filters and cursor together to the native history query", async () => {
+    tauriMocks.invoke.mockResolvedValue({ items: [], nextCursor: null });
+
+    await recoBridge.searchHistory({
+      cursor: "longest-cursor",
+      inputKind: "file",
+      query: "term",
+      sort: "longest",
+      status: "completed",
+    });
+
+    expect(tauriMocks.invoke).toHaveBeenCalledWith("history_query", {
+      input: {
+        cursor: "longest-cursor",
+        inputKinds: ["file"],
+        limit: 50,
+        query: "term",
+        sort: "longest",
+        statuses: ["completed"],
+      },
+    });
+  });
+
   it("loads all detail pages against one row version", async () => {
     tauriMocks.invoke
       .mockResolvedValueOnce(sessionDetail("2", 0, 500))

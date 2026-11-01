@@ -78,6 +78,15 @@ export interface AudioInput {
   name: string;
 }
 
+export interface HistoryQuery {
+  cursor?: string;
+  inputKind?: InputKind;
+  limit?: number;
+  query?: string;
+  sort?: "newest" | "oldest" | "longest";
+  status?: SessionStatus;
+}
+
 export interface HistoryPage {
   items: SessionSummary[];
   nextCursor?: string;
