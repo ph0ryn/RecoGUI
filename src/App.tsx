@@ -12,7 +12,6 @@ import { liveStartupMessage, statusLabels } from "./features/sessions/presentati
 import { SessionHeader } from "./features/sessions/sessionHeader";
 import { Transcript } from "./features/sessions/transcript";
 import { SettingsDialog } from "./features/settings/settingsDialog";
-import { recoBridge } from "./gateways/recoGateway";
 import { handleWindowDrag } from "./gateways/windowDrag";
 import { EmptyState, EngineStartingState, HistorySkeleton } from "./shared/emptyStates";
 import "./App.css";
@@ -96,7 +95,10 @@ function App() {
     statusFilter,
     toast,
     transcriptRef,
-    updateQueue,
+    clearQueue,
+    pauseQueue,
+    removeQueueItem,
+    startQueue,
   } = useRecoApplication();
 
   return (
@@ -123,28 +125,11 @@ function App() {
             disabled={isQueueWorking}
             hasActiveSession={activeSessionId !== undefined}
             queue={queue}
-            onClear={() =>
-              void updateQueue(
-                () => recoBridge.clearQueue(queue.revision),
-                "キューをクリアできませんでした。",
-              )
-            }
-            onMove={(itemId, offset) => reorderQueueItem(itemId, offset)}
-            onPause={() =>
-              void updateQueue(() => recoBridge.pauseQueue(), "キューを停止できませんでした。")
-            }
-            onRemove={(itemId) =>
-              void updateQueue(
-                () => recoBridge.removeQueueItem(itemId, queue.revision),
-                "キューから削除できませんでした。",
-              )
-            }
-            onStart={() =>
-              void updateQueue(
-                () => recoBridge.startQueue(selectedLanguage, queue.revision),
-                "キューを開始できませんでした。",
-              )
-            }
+            onClear={() => void clearQueue()}
+            onMove={reorderQueueItem}
+            onPause={() => void pauseQueue()}
+            onRemove={(itemId) => void removeQueueItem(itemId)}
+            onStart={() => void startQueue(selectedLanguage)}
           />
         )}
         <div className="history-toolbar">

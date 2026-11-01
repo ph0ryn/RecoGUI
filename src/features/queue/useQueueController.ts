@@ -57,5 +57,39 @@ export function useQueueController(setToast: (message: string) => void) {
     );
   }
 
-  return { applyQueue, isQueueWorking, queue, reorderQueueItem, updateQueue };
+  function clearQueue(): Promise<void> {
+    return updateQueue(
+      () => recoBridge.clearQueue(queue.revision),
+      "キューをクリアできませんでした。",
+    );
+  }
+
+  function pauseQueue(): Promise<void> {
+    return updateQueue(() => recoBridge.pauseQueue(), "キューを停止できませんでした。");
+  }
+
+  function removeQueueItem(itemId: string): Promise<void> {
+    return updateQueue(
+      () => recoBridge.removeQueueItem(itemId, queue.revision),
+      "キューから削除できませんでした。",
+    );
+  }
+
+  function startQueue(language: string | null): Promise<void> {
+    return updateQueue(
+      () => recoBridge.startQueue(language, queue.revision),
+      "キューを開始できませんでした。",
+    );
+  }
+
+  return {
+    applyQueue,
+    clearQueue,
+    isQueueWorking,
+    pauseQueue,
+    queue,
+    removeQueueItem,
+    reorderQueueItem,
+    startQueue,
+  };
 }

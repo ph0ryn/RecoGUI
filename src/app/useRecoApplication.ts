@@ -58,8 +58,16 @@ export function useRecoApplication() {
   } = useAudioPreferences(dialog);
 
   const [sessionProgress, setSessionProgress] = useState<Record<string, number>>({});
-  const { queue, isQueueWorking, applyQueue, updateQueue, reorderQueueItem } =
-    useQueueController(setToast);
+  const {
+    queue,
+    isQueueWorking,
+    applyQueue,
+    clearQueue,
+    pauseQueue,
+    removeQueueItem,
+    reorderQueueItem,
+    startQueue,
+  } = useQueueController(setToast);
 
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -755,6 +763,7 @@ export function useRecoApplication() {
     audioInputs,
     autoFollow,
     cancelExport,
+    clearQueue,
     closeDialog,
     closeRequest,
     completeLiveSession,
@@ -787,8 +796,10 @@ export function useRecoApplication() {
     orderedSessions,
     paneWidth,
     pauseActive,
+    pauseQueue,
     query,
     queue,
+    removeQueueItem,
     renameSession,
     renameTarget,
     reorderQueueItem,
@@ -822,11 +833,11 @@ export function useRecoApplication() {
     setSortOrder,
     setStatusFilter,
     sortOrder,
+    startQueue,
     startSession,
     statusFilter,
     toast,
     transcriptRef,
-    updateQueue,
   };
 }
 
