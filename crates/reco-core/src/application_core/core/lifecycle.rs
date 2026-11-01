@@ -101,6 +101,7 @@ impl CoreActor {
     pub(super) fn complete_shutdown_if_idle(&mut self) {
         if self.active.is_none()
             && self.exports.is_empty()
+            && self.model.reusable_worker.is_none()
             && self.model.cleanups == 0
             && self.model.list_reply.is_none()
             && self.resume_preparation.is_none()

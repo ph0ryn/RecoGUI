@@ -7,6 +7,70 @@ impl EventSink for NoopEventSink {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn shutdown_acknowledgement_waits_for_a_returned_workers_cleanup() {
+    for reason in [
+        LifecycleStopReason::AppQuit,
+        LifecycleStopReason::SystemSleep,
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let database = temporary.path().join("reco.sqlite3");
+        let (guard, _) = RuntimeGuard::acquire(database.clone()).await.unwrap();
+        guard.share().unwrap();
+        let (sender, mut receiver) = mpsc::channel(CORE_CHANNEL_CAPACITY);
+        let (pipeline_events, _pipeline_receiver) = mpsc::channel(PIPELINE_EVENT_CAPACITY);
+        let (reply, mut response) = oneshot::channel();
+        let mut actor = CoreActor {
+            store: Store::open(database).unwrap(),
+            runtime_guard: Some(guard),
+            vad_asset: temporary.path().join("unused-vad.onnx"),
+            audio: Arc::new(AudioCaptureManager::default()),
+            events: Arc::new(NoopEventSink),
+            sender,
+            pipeline_events,
+            sequence: 0,
+            active: None,
+            resume_preparation: None,
+            queue: QueueRuntime::default(),
+            model: ModelRuntime {
+                reusable_worker: Some(AsrEngine::launch().await.unwrap()),
+                ..ModelRuntime::default()
+            },
+            exports: HashMap::new(),
+            shutdown: Some(ShutdownState { reason, reply }),
+        };
+
+        // A natural Finished event returned its worker after shutdown was requested.
+        // finish_active checks completion before handle_pipeline schedules that worker's cleanup.
+        actor.complete_shutdown_if_idle();
+        assert!(matches!(
+            response.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(actor.runtime_guard.is_some());
+
+        actor.release_reusable_worker();
+        assert_eq!(actor.model.cleanups, 1);
+        actor.complete_shutdown_if_idle();
+        assert!(matches!(
+            response.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let command = tokio::time::timeout(std::time::Duration::from_secs(2), receiver.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(command, CoreCommand::WorkerReleased));
+        actor.handle(command).await;
+        response.await.unwrap().unwrap();
+        assert_eq!(actor.model.cleanups, 0);
+        assert_eq!(
+            actor.runtime_guard.is_some(),
+            matches!(reason, LifecycleStopReason::SystemSleep)
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn early_stop_or_pause_resolves_both_requests_when_source_preparation_fails() {
     for end in [PipelineEnd::UserStop, PipelineEnd::Pause] {
         let temporary = tempfile::tempdir().unwrap();
