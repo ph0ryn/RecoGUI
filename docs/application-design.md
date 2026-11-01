@@ -71,7 +71,7 @@ RecoGUI/
 └── docs/
 ```
 
-Desktop と CLI は `reco-core` へ依存し、core はどちらにも依存しない。DTO、`EventSink`、audio capture と Export も core が所有し、Tauri event envelope と dialog は Desktop に残す。CLI は Tauri context を生成せず、共通 application ID と実行ファイル相対の bundle resource を使う。`pnpm check:architecture` が core/CLI の推移的 build graph に Tauri や Desktop が入らないことを検証する。
+Desktop と CLI は `reco-core` へ依存し、core はどちらにも依存しない。DTO、`EventSink`、audio capture と Export も core が所有し、Tauri event envelope と dialog は Desktop に残す。CLI は Tauri context を生成せず、共通 application ID と実行ファイル相対の bundle resource を使う。`pnpm verify` は core/CLI を個別に compile してから workspace 全体を検証し、Desktop による dependency feature の統合に依存しないことを確認する。
 
 `ApplicationCore::suspend()` は session を drain して停止するが、runtime lock を保持する。`shutdown()` はプロセス終了用であり、停止完了後に lock を解放する。スリープ復帰で処理を自動再開しない。
 

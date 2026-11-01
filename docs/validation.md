@@ -25,7 +25,7 @@ pnpm test
 pnpm check:bindings
 ```
 
-Rust の対象は root `Cargo.toml` の workspace 全 member を正本とする。`pnpm check:architecture` は core/CLI の Tauri 非依存も検証する。Markdown は package に専用設定がない場合、
+Rust の対象は root `Cargo.toml` の workspace 全 member を正本とする。core/CLI の個別 compile と workspace 全体の検証を `pnpm verify` で行う。Markdown は package に専用設定がない場合、
 `nix run nixpkgs/nixpkgs-unstable#rumdl check --fix docs/requirements.md docs/application-design.md docs/validation.md` を使用する。
 
 Release CI の dev/test debug 情報は `line-tables-only` とする。CI と同じ設定で検証する場合は次を使用する。

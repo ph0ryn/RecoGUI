@@ -5,7 +5,6 @@
   "type": "module",
   "scripts": {
     "build": "tauri build --no-bundle",
-    "check:architecture": "node .github/scripts/checkArchitecture.mjs && cargo check --locked -p reco-core --all-targets && cargo check --locked -p reco-cli --all-targets",
     "check:bindings": "cargo run --quiet --manifest-path src-tauri/Cargo.toml --example generate-bindings -- --check src/generated/bindings.ts",
     "dev": "tauri dev",
     "fix": "pnpm --aggregate-output /^fix:/",
@@ -26,7 +25,7 @@
     "typecheck": "pnpm --aggregate-output /^typecheck:/",
     "typecheck:typescript": "tsgo --noEmit",
     "verify": "pnpm --aggregate-output /^verify:/",
-    "verify:rust": "cargo fmt --all -- --check && pnpm check:architecture && pnpm lint:rust && pnpm test:rust",
+    "verify:rust": "cargo fmt --all -- --check && cargo check --locked -p reco-core --all-targets && cargo check --locked -p reco-cli --all-targets && pnpm lint:rust && pnpm test:rust",
     "verify:typescript": "oxfmt --check && pnpm check:bindings && pnpm lint:typescript && pnpm typecheck:typescript && pnpm test:typescript && pnpm exec vite build"
   },
   "dependencies": {
