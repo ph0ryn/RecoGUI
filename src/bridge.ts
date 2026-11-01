@@ -124,10 +124,14 @@ function mapQueue(value: ContractQueueSnapshot): QueueSnapshot {
 
 function mapSnapshot(value: AppSnapshot): EngineSnapshot {
   const history = value.history.items.map(mapSummary);
-  let active: SessionDetail | undefined = undefined;
+  let active: SessionSummary | SessionDetail | undefined = undefined;
 
   if (value.activeSession !== null) {
-    active = mapDetail(value.activeSession);
+    if (value.activeSession.nextSegmentOffset === null) {
+      active = mapDetail(value.activeSession);
+    } else {
+      active = mapSummary(value.activeSession);
+    }
   }
 
   const sessions: (SessionSummary | SessionDetail)[] = [...history];
@@ -241,8 +245,15 @@ function historyInput(query: HistoryQuery) {
   };
 }
 
-async function currentSession(sessionId: string): Promise<SessionDetail> {
-  return recoBridge.getSession(sessionId);
+async function currentSession(sessionId: string): Promise<SessionSummary> {
+  return mapSummary(
+    await commands.historyGet({
+      expectedRowVersion: null,
+      segmentLimit: 1,
+      segmentOffset: 0,
+      sessionId,
+    }),
+  );
 }
 
 const mockQueueSnapshot: QueueSnapshot = {

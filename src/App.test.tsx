@@ -620,6 +620,36 @@ describe("RecoGUI", () => {
     expect(bridgeMocks.pauseSession).toHaveBeenCalledWith("session-live");
   });
 
+  it("owns a queued file announced by the local event stream after the initial snapshot", async () => {
+    const user = userEvent.setup();
+    const snapshot = structuredClone(mockSnapshot);
+
+    snapshot.activeSessionId = undefined;
+    snapshot.sessions = snapshot.sessions.map((session) =>
+      session.id === "session-live"
+        ? { ...session, inputKind: "file" as const, status: "paused" as const }
+        : session,
+    );
+    bridgeMocks.getSnapshot.mockResolvedValue(snapshot);
+    await renderLoadedApp();
+    expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
+
+    const session = {
+      ...snapshot.sessions[0],
+      inputKind: "file" as const,
+      rowVersion: "20",
+      status: "running" as const,
+    };
+
+    Reflect.deleteProperty(session, "segments");
+    Reflect.deleteProperty(session, "segmentsLoaded");
+    bridgeMocks.eventHandler?.({ sequence: "1", session, type: "session.upserted" });
+
+    await user.click(await screen.findByRole("button", { name: "文字起こしを一時停止" }));
+    await waitFor(() => expect(bridgeMocks.pauseSession).toHaveBeenCalledWith("session-live"));
+    expect(bridgeMocks.pauseQueue).toHaveBeenCalledOnce();
+  });
+
   it("resumes a paused session when no other session is active", async () => {
     const user = userEvent.setup();
 

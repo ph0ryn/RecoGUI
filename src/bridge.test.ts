@@ -276,6 +276,71 @@ describe("recoBridge", () => {
     });
   });
 
+  it("keeps a paged active snapshot incomplete so the full transcript can be loaded", async () => {
+    tauriMocks.invoke.mockResolvedValue({
+      activeSession: { ...sessionDetail("9", 0, 500), segmentCount: 501 },
+      history: { items: [], nextCursor: null },
+      model: { error: null, selected: null, status: "unselected" },
+      queue,
+      sequence: "12",
+    });
+
+    const snapshot = await recoBridge.getSnapshot();
+
+    expect(snapshot.activeSessionId).toBe("session-1");
+
+    expect(snapshot.sessions[0]).toMatchObject({
+      id: "session-1",
+      rowVersion: "9",
+      segmentCount: 501,
+    });
+
+    expect(snapshot.sessions[0]).not.toHaveProperty("segmentsLoaded");
+    expect(snapshot.sessions[0]).not.toHaveProperty("segments");
+  });
+
+  it.each([
+    "pauseSession",
+    "stopSession",
+    "resumeSession",
+    "renameSession",
+    "deleteSessions",
+  ] as const)(
+    "reads only a fresh mutation version instead of the full transcript for %s",
+    async (operation) => {
+      tauriMocks.invoke
+        .mockResolvedValueOnce(sessionDetail("7", 0, 500))
+        .mockResolvedValueOnce(sessionDetail("7", 1, null))
+        .mockResolvedValueOnce(sessionDetail("8"));
+
+      if (operation === "deleteSessions") {
+        await recoBridge.deleteSessions(["session-1"]);
+      } else if (operation === "renameSession") {
+        await recoBridge.renameSession("session-1", "Renamed");
+      } else {
+        await recoBridge[operation]("session-1");
+      }
+
+      expect(tauriMocks.invoke).toHaveBeenNthCalledWith(1, "history_get", {
+        input: {
+          expectedRowVersion: null,
+          segmentLimit: 1,
+          segmentOffset: 0,
+          sessionId: "session-1",
+        },
+      });
+
+      expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
+      const input = tauriMocks.invoke.mock.calls[1]?.[1]?.input;
+
+      if (operation === "deleteSessions") {
+        expect(input.sessions).toEqual([{ expectedRowVersion: "7", sessionId: "session-1" }]);
+      } else {
+        expect(input).toMatchObject({ expectedRowVersion: "7", sessionId: "session-1" });
+      }
+    },
+  );
+
   it("loads all detail pages against one row version", async () => {
     tauriMocks.invoke
       .mockResolvedValueOnce(sessionDetail("2", 0, 500))
