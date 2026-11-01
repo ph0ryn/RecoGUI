@@ -25,7 +25,7 @@
 
 音声はFFmpegで16 kHz mono PCM16に変換した。
 原音と処理後を同じfloat32 WAV形式でローカルの`/completion`へ渡し、
-[本体と同じpromptと生成設定](../src-tauri/src/application_core/worker/llama_server.rs)を使用した。
+[本体と同じpromptと生成設定](../crates/reco-core/src/application_core/worker/llama_server.rs)を使用した。
 評価順はseed `20261101`で混ぜ、同じserverで逐次実行した。
 ノイズ除去とASRを同時実行してGPUを競合させる試験ではない。
 
@@ -129,12 +129,12 @@ RSSはmacOSの`/usr/bin/time -l`で測定したノイズ除去プロセスの値
 Rustから16 kHzの`f32`を処理できるため、技術的な接続は可能である。
 ただし、前の会話での「3ファイル程度」という見積もりだけでは実装範囲を説明できない。
 
-- [ASR呼び出し](../src-tauri/src/application_core/pipeline.rs)の前処理に加え、
+- [ASR呼び出し](../crates/reco-core/src/application_core/pipeline.rs)の前処理に加え、
   モデルの取得場所・checksum・ロード・解放、停止時の待機、明示エラーを設計する必要がある。
-  ASRには既存の[専用thread](../src-tauri/src/application_core/worker/engine.rs)がある。
+  ASRには既存の[専用thread](../crates/reco-core/src/application_core/worker/engine.rs)がある。
   必要性を確認せず別のworkerやPythonプロセスを追加する理由はない。
 - 設定を設けるなら、UI・生成bindings・保存config・Resumeの条件・テストまで変更範囲に含まれる。
-  [保存config](../src-tauri/src/application_core/config.rs)は`deny_unknown_fields`であり、
+  [保存config](../crates/reco-core/src/application_core/config.rs)は`deny_unknown_fields`であり、
   新fieldへの`serde(default)`だけでは旧binaryが新configを読める保証にならない。
 - VAD後への挿入では、VADが取りこぼした音声は復元できない。VAD前処理の効果は今回測定していない。
 - NVIDIAは重複発話で主話者を残して他話者を抑える設計と明記している。

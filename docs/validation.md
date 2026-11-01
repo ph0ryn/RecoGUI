@@ -25,7 +25,7 @@ pnpm test
 pnpm check:bindings
 ```
 
-Rust の対象は `src-tauri/Cargo.toml` を正本とする。Markdown は package に専用設定がない場合、
+Rust の対象は root `Cargo.toml` の workspace 全 member を正本とする。`pnpm check:architecture` は core/CLI の Tauri 非依存も検証する。Markdown は package に専用設定がない場合、
 `nix run nixpkgs/nixpkgs-unstable#rumdl check --fix docs/requirements.md docs/application-design.md docs/validation.md` を使用する。
 
 Release CI の dev/test debug 情報は `line-tables-only` とする。CI と同じ設定で検証する場合は次を使用する。
@@ -77,12 +77,12 @@ RECOGUI_TEST_MODEL_REPO=ggml-org/Qwen3-ASR-0.6B-GGUF \
 RECOGUI_TEST_MODEL_REVISION=<revision> \
 RECOGUI_TEST_MODEL_FILE=Qwen3-ASR-0.6B-Q8_0.gguf \
 RECOGUI_TEST_AUDIO=/path/to/16khz.wav \
-cargo test --manifest-path src-tauri/Cargo.toml --test native_asr -- --ignored --nocapture --test-threads=1
+cargo test -p reco-core --test native_asr -- --ignored --nocapture --test-threads=1
 ```
 
 日本語指定、自動判定、repetition penalty 指定と 30 秒超の音声を処理し、本文・検出言語・生成診断を検証する。
 unload、reload、shutdown、engine 破棄後に子プロセスが残らないことも確認する。
-同じ環境変数で `cargo test --manifest-path src-tauri/Cargo.toml queued_file_reaches_persisted_transcript_with_native_asr -- --ignored --nocapture`
+同じ環境変数で `cargo test -p reco-core queued_file_reaches_persisted_transcript_with_native_asr -- --ignored --nocapture`
 を実行すると、一時 DB と実ファイルを使い、queue から履歴の確定 segment まで確認できる。
 
 ## パフォーマンスの再計測
@@ -93,7 +93,7 @@ benchmarkの実行は通常のテストgateに含めず、変更前後で同じ�
 
 ```sh
 pnpm exec vitest bench --run src/App.bench.tsx src/sessionState.bench.ts --maxWorkers 1
-cargo run --manifest-path src-tauri/Cargo.toml --locked --release \
+cargo run -p reco-core --locked --release \
   --target aarch64-apple-darwin --example runtime-performance -- \
   --vad-frames 8192 --wav /path/to/input.wav
 ```

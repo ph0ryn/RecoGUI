@@ -55,7 +55,7 @@ fixtureの作成と結果検証を計測外に置き、同じ確定イベント�
 
 ### Silero ONNXのCPU使用
 
-[`silero.rs`](../src-tauri/src/application_core/vad/silero.rs)でintra-op thread数を1にした。
+[`silero.rs`](../crates/reco-core/src/application_core/vad/silero.rs)でintra-op thread数を1にした。
 Silero公式の[OnnxWrapper](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/utils_vad.py)も1 threadを指定している。
 ONNX Runtimeの[thread設定](https://onnxruntime.ai/docs/performance/tune-performance/threading.html)を参考に、実グラフで既定設定との比較を行った。
 
@@ -110,7 +110,7 @@ pnpm exec vitest bench --run \
 native前処理:
 
 ```sh
-cargo run --manifest-path src-tauri/Cargo.toml --locked \
+cargo run -p reco-core --locked \
   --release --target aarch64-apple-darwin \
   --example runtime-performance -- \
   --vad-frames 8192 --wav /path/to/input.wav
