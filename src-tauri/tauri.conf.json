@@ -4,9 +4,9 @@
   "version": "../package.json",
   "identifier": "com.ph0ryn.recogui",
   "build": {
-    "beforeDevCommand": "pnpm exec vite",
+    "beforeDevCommand": "pnpm exec vp dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm check:bindings && pnpm typecheck:typescript && pnpm exec vite build",
+    "beforeBuildCommand": "pnpm check:bindings && pnpm typecheck:typescript && pnpm exec vp build",
     "frontendDist": "../dist"
   },
   "app": {

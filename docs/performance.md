@@ -102,10 +102,12 @@ fingerprintの省略や永続化設定の緩和は、変更検出やcommit-befor
 フロントエンド:
 
 ```sh
-pnpm exec vitest bench --run \
+pnpm exec vp test bench --run \
   src/App.bench.tsx src/features/sessions/state.bench.ts \
-  --maxWorkers 1 --outputJson /tmp/recogui-frontend-performance.json
+  --maxWorkers 1 --reporter=json --outputFile=/tmp/recogui-frontend-performance.json
 ```
+
+現在の Vite+ / Vitest 5 では benchmark は test 内の `bench` fixture で実行し、JSON は test result ごとの `benchmarks` に保存する。上記は再計測の手順であり、この文書の過去の Vitest 4 計測値を更新するものではない。比較時は runner と入力条件も揃える。
 
 native前処理:
 

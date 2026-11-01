@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vite-plus/test";
 
 import { initialSessionState, sessionStateReducer, type SessionState } from "./state";
 
@@ -88,17 +88,15 @@ describe("sessionStateReducer performance probe", () => {
   for (const probe of [1_000, 5_000, 10_000].map(createProbe)) {
     assertProbeOutput(probe, reduceProbe(probe));
 
-    bench(
-      `segmentPersisted sequential append (${probe.segmentCount})`,
-      () => {
+    test(`segmentPersisted sequential append (${probe.segmentCount})`, async ({ bench }) => {
+      await bench(`segmentPersisted sequential append (${probe.segmentCount})`, () => {
         reduceProbe(probe);
-      },
-      {
+      }).run({
         iterations: 3,
         time: 0,
         warmupIterations: 0,
         warmupTime: 0,
-      },
-    );
+      });
+    });
   }
 });

@@ -9,24 +9,24 @@
     "dev": "tauri dev",
     "fix": "pnpm --aggregate-output /^fix:/",
     "fix:rust": "cargo fmt --all",
-    "fix:typescript": "oxlint --type-aware --type-check --fix && oxfmt",
+    "fix:typescript": "vp lint --fix && vp fmt",
     "format": "pnpm --aggregate-output /^format:/",
     "format:rust": "cargo fmt --all",
-    "format:typescript": "oxfmt",
+    "format:typescript": "vp fmt",
     "generate:bindings": "cargo run --quiet --manifest-path src-tauri/Cargo.toml --example generate-bindings -- --write src/generated/bindings.ts",
     "preinstall": "npx only-allow pnpm",
     "postinstall": "git config core.hooksPath .githooks",
     "lint": "pnpm --aggregate-output /^lint:/",
     "lint:rust": "cargo clippy --workspace --locked --all-targets --all-features -- -D warnings",
-    "lint:typescript": "eslint && oxlint --type-aware --type-check",
+    "lint:typescript": "vp lint",
     "test": "pnpm --aggregate-output /^test:/",
     "test:rust": "cargo test --workspace --locked --all-targets --all-features",
-    "test:typescript": "vitest run",
+    "test:typescript": "vp test run",
     "typecheck": "pnpm --aggregate-output /^typecheck:/",
     "typecheck:typescript": "tsgo --noEmit",
     "verify": "pnpm --aggregate-output /^verify:/",
     "verify:rust": "cargo fmt --all -- --check && cargo check --locked -p reco-core --all-targets && cargo check --locked -p reco-cli --all-targets && pnpm lint:rust && pnpm test:rust",
-    "verify:typescript": "oxfmt --check && pnpm check:bindings && pnpm lint:typescript && pnpm typecheck:typescript && pnpm test:typescript && pnpm exec vite build"
+    "verify:typescript": "vp check && pnpm check:bindings && pnpm typecheck:typescript && pnpm test:typescript && pnpm exec vp build"
   },
   "dependencies": {
     "@tauri-apps/api": "catalog:",
@@ -46,18 +46,15 @@
     "@types/react-dom": "catalog:",
     "@typescript/native-preview": "catalog:",
     "@vitejs/plugin-react": "catalog:",
-    "eslint": "catalog:",
-    "eslint-plugin-oxlint": "catalog:",
     "jsdom": "catalog:",
-    "lint-staged": "catalog:",
-    "oxfmt": "catalog:",
-    "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
     "sort-package-json": "catalog:",
     "typescript": "catalog:",
-    "typescript-eslint": "catalog:",
     "vite": "catalog:",
+    "vite-plus": "catalog:",
     "vitest": "catalog:"
   },
-  "packageManager": "pnpm@11.10.0"
+  "packageManager": "pnpm@11.10.0",
+  "engines": {
+    "node": ">=24"
+  }
 }

@@ -93,7 +93,7 @@ The commands in this section are for contributors. End users do not need pnpm.
 
 ### Prerequisites
 
-- Node.js 24
+- Node.js 24.11 or later in the 24.x LTS line, or Node.js 26 or later
 - pnpm 11.10.0
 - Rust stable with the `aarch64-apple-darwin` target
 - CMake 3.14 or later on PATH
@@ -107,6 +107,8 @@ pnpm dev
 ```
 
 The development app uses the same Rust ASR engine as a release build. Changes to Rust code require restarting the Tauri application.
+
+Frontend development, builds, tests, lint, formatting, and staged checks use the project-local Vite+ (`vp`); no global installation is required. `pnpm dev` and `pnpm build` still run Tauri, whose frontend hooks invoke Vite+. Formatting, type-aware lint, and staged rules live in [`vite.config.ts`](vite.config.ts). The pre-commit hook keeps Rust formatting and Cargo manifest checks. The separate ESLint naming-convention checks have been removed.
 
 ### Verify and Build
 

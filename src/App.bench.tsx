@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { afterAll, beforeAll, bench, expect, vi } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 
 import App from "./App";
 import { demoSnapshot } from "./demo/snapshot";
@@ -86,9 +86,8 @@ afterAll(() => {
   cleanup();
 });
 
-bench(
-  "queue update while displaying 5,000 transcript segments",
-  () => {
+test("queue update while displaying 5,000 transcript segments", async ({ bench }) => {
+  await bench("queue update while displaying 5,000 transcript segments", () => {
     sequence += 1;
 
     act(() => {
@@ -98,13 +97,11 @@ bench(
         type: "queue.changed",
       });
     });
-  },
-  { iterations: 30, time: 0, warmupIterations: 5, warmupTime: 0 },
-);
+  }).run({ iterations: 30, time: 0, warmupIterations: 5, warmupTime: 0 });
+});
 
-bench(
-  "append a live segment to a 5,000-segment transcript",
-  () => {
+test("append a live segment to a 5,000-segment transcript", async ({ bench }) => {
+  await bench("append a live segment to a 5,000-segment transcript", () => {
     sequence += 1;
     appendedSegments += 1;
     const index = 5_000 + appendedSegments - 1;
@@ -131,6 +128,5 @@ bench(
         type: "segment.committed",
       });
     });
-  },
-  { iterations: 30, time: 0, warmupIterations: 5, warmupTime: 0 },
-);
+  }).run({ iterations: 30, time: 0, warmupIterations: 5, warmupTime: 0 });
+});

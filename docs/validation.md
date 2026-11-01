@@ -114,7 +114,7 @@ unload、reload、処理待ち推論の shutdown と engine 破棄を確認す�
 benchmarkの実行は通常のテストgateに含めず、変更前後で同じ入力と実行条件を使用する。
 
 ```sh
-pnpm exec vitest bench --run src/App.bench.tsx src/features/sessions/state.bench.ts --maxWorkers 1
+pnpm exec vp test bench --run src/App.bench.tsx src/features/sessions/state.bench.ts --maxWorkers 1
 cargo run -p reco-core --locked --release \
   --target aarch64-apple-darwin --example runtime-performance -- \
   --vad-frames 8192 --wav /path/to/input.wav
