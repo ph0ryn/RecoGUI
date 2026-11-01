@@ -71,14 +71,17 @@ mod contract_tests {
 
     #[test]
     fn shared_vad_contract_matches_onnx_and_segmentation_boundaries() {
-        let fixture: Fixture =
-            serde_json::from_str(include_str!("../../../../fixtures/native/vad-cases.json"))
-                .unwrap();
+        let fixture: Fixture = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/native/vad-cases.json"
+        )))
+        .unwrap();
         assert_eq!(fixture.sample_rate, NORMALIZED_SAMPLE_RATE);
         assert_eq!(fixture.frame_samples, VAD_FRAME_SAMPLES);
         assert_eq!(fixture.context_samples, 64);
         assert_eq!(fixture.model_sha256, SILERO_VAD_SHA256);
-        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx");
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/vad/silero_vad.onnx");
         let mut model = SileroOnnx::load(&asset).unwrap();
         let probability = model.probability(&[0.0; VAD_FRAME_SAMPLES]).unwrap();
         assert!(

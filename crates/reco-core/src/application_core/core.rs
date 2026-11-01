@@ -2886,13 +2886,17 @@ mod tests {
         let database_path = temporary.path().join("fixture.sqlite3");
         let connection = rusqlite::Connection::open(&database_path).unwrap();
         connection
-            .execute_batch(include_str!("../../../fixtures/native/schema-v5.sql"))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/native/schema-v5.sql"
+            )))
             .unwrap();
         drop(connection);
         let core = ApplicationCore::start(
             ApplicationCoreConfig {
                 database_path,
-                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx"),
+                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../src-tauri/vad/silero_vad.onnx"),
             },
             Arc::new(NoopEventSink),
         )
@@ -2941,7 +2945,8 @@ mod tests {
 
         let audio_path = PathBuf::from(std::env::var("RECOGUI_TEST_AUDIO").unwrap());
         let log_path = PathBuf::from(std::env::var("RECOGUI_FIXTURE_LOG").unwrap());
-        let vad_asset = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx");
+        let vad_asset =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx");
         let mut decoder = NormalizedFileDecoder::open(&audio_path, None, 0).unwrap();
         let mut vad =
             VadSegmenter::new(SileroOnnx::load(&vad_asset).unwrap(), VadConfig::default()).unwrap();
@@ -3072,7 +3077,8 @@ mod tests {
         let core = ApplicationCore::start(
             ApplicationCoreConfig {
                 database_path: temporary.path().join("reco.sqlite3"),
-                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx"),
+                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../src-tauri/vad/silero_vad.onnx"),
             },
             Arc::new(NoopEventSink),
         )
@@ -3231,7 +3237,8 @@ mod tests {
         let core = ApplicationCore::start(
             ApplicationCoreConfig {
                 database_path: temporary.path().join("reco.sqlite3"),
-                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx"),
+                vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../src-tauri/vad/silero_vad.onnx"),
             },
             Arc::new(NoopEventSink),
         )

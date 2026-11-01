@@ -11,7 +11,7 @@ use crate::{
         QueueSnapshot, QueueStart, SessionDetail, SessionMutation, SessionSummary,
         StartLiveSession,
     },
-    application_core::{ApplicationCore, contract},
+    application_core::{ApplicationCore, app_error},
     audio_capture,
 };
 
@@ -20,17 +20,13 @@ type CommandResult<T> = Result<T, AppError>;
 #[tauri::command]
 #[specta::specta]
 pub async fn app_get_snapshot(core: State<'_, ApplicationCore>) -> CommandResult<AppSnapshot> {
-    core.app_snapshot()
-        .await
-        .map_err(|error| contract::app_error(&error))
+    core.app_snapshot().await.map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn model_list(core: State<'_, ApplicationCore>) -> CommandResult<ModelList> {
-    core.model_list()
-        .await
-        .map_err(|error| contract::app_error(&error))
+    core.model_list().await.map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -41,7 +37,7 @@ pub async fn model_select(
 ) -> CommandResult<ModelState> {
     core.model_select(input)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -80,7 +76,7 @@ pub async fn session_start(
 ) -> CommandResult<SessionDetail> {
     core.start_live(input)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 macro_rules! session_mutation_command {
@@ -91,9 +87,7 @@ macro_rules! session_mutation_command {
             input: SessionMutation,
             core: State<'_, ApplicationCore>,
         ) -> CommandResult<SessionDetail> {
-            core.$method(input)
-                .await
-                .map_err(|error| contract::app_error(&error))
+            core.$method(input).await.map_err(|error| app_error(&error))
         }
     };
 }
@@ -107,7 +101,7 @@ session_mutation_command!(session_stop, stop_session);
 pub async fn queue_get(core: State<'_, ApplicationCore>) -> CommandResult<QueueSnapshot> {
     core.queue_snapshot()
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -129,7 +123,7 @@ pub async fn queue_add_files(
             queue: core
                 .queue_snapshot()
                 .await
-                .map_err(|error| contract::app_error(&error))?,
+                .map_err(|error| app_error(&error))?,
         });
     };
     let paths = files
@@ -141,7 +135,7 @@ pub async fn queue_add_files(
         queue: core
             .enqueue_files(paths, input.language)
             .await
-            .map_err(|error| contract::app_error(&error))?,
+            .map_err(|error| app_error(&error))?,
     })
 }
 
@@ -153,9 +147,7 @@ macro_rules! queue_input_command {
             input: $input,
             core: State<'_, ApplicationCore>,
         ) -> CommandResult<QueueSnapshot> {
-            core.$method(input)
-                .await
-                .map_err(|error| contract::app_error(&error))
+            core.$method(input).await.map_err(|error| app_error(&error))
         }
     };
 }
@@ -168,9 +160,7 @@ queue_input_command!(queue_start, QueueStart, start_queue);
 #[tauri::command]
 #[specta::specta]
 pub async fn queue_pause(core: State<'_, ApplicationCore>) -> CommandResult<QueueSnapshot> {
-    core.pause_queue()
-        .await
-        .map_err(|error| contract::app_error(&error))
+    core.pause_queue().await.map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -179,9 +169,7 @@ pub async fn history_query(
     input: HistoryQuery,
     core: State<'_, ApplicationCore>,
 ) -> CommandResult<HistoryPage> {
-    core.history(input)
-        .await
-        .map_err(|error| contract::app_error(&error))
+    core.history(input).await.map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -192,7 +180,7 @@ pub async fn history_get(
 ) -> CommandResult<SessionDetail> {
     core.history_get(input)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -203,7 +191,7 @@ pub async fn history_rename(
 ) -> CommandResult<SessionSummary> {
     core.history_rename(input)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -214,7 +202,7 @@ pub async fn history_delete(
 ) -> CommandResult<()> {
     core.history_delete(input)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -225,7 +213,7 @@ pub async fn history_render(
 ) -> CommandResult<String> {
     core.history_render(input)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -252,7 +240,7 @@ pub async fn export_start(
     };
     core.export_start(input, PathBuf::from(destination.path()))
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -263,7 +251,7 @@ pub async fn export_cancel(
 ) -> CommandResult<()> {
     core.export_cancel(input.operation_id)
         .await
-        .map_err(|error| contract::app_error(&error))
+        .map_err(|error| app_error(&error))
 }
 
 #[tauri::command]
@@ -279,10 +267,10 @@ pub async fn host_resolve_close(
             match core.shutdown().await {
                 Ok(()) => app.exit(0),
                 Err(error) => {
-                    let app_error = contract::app_error(&error);
-                    core.report_close_failure(app_error)
+                    let close_error = app_error(&error);
+                    core.report_close_failure(close_error)
                         .await
-                        .map_err(|report_error| contract::app_error(&report_error))?;
+                        .map_err(|report_error| app_error(&report_error))?;
                 }
             }
             Ok(())

@@ -2,12 +2,15 @@ use std::{ffi::OsString, io::Write, path::PathBuf, sync::Arc};
 
 use tokio::sync::mpsc;
 
-use crate::{
+mod paths;
+
+use reco_core::{
     api_types as api,
     app_events::EventSink,
     application_core::{ApplicationCore, ApplicationCoreConfig},
-    paths::AppPaths,
 };
+
+use paths::AppPaths;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

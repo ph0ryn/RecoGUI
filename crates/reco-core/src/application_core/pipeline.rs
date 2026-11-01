@@ -697,7 +697,8 @@ mod tests {
                 token,
             },
             loaded_worker: None,
-            vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx"),
+            vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src-tauri/vad/silero_vad.onnx"),
             vad_config: config.vad,
             transcription_config: config.transcription,
         }

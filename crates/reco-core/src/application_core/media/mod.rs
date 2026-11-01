@@ -61,9 +61,10 @@ mod contract_tests {
 
     #[test]
     fn shared_audio_contract_matches_normalization_extensions_and_fingerprint() {
-        let fixture: Fixture = serde_json::from_str(include_str!(
-            "../../../../fixtures/native/audio-normalize-cases.json"
-        ))
+        let fixture: Fixture = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/native/audio-normalize-cases.json"
+        )))
         .unwrap();
         assert_eq!(fixture.output.sample_rate, 16_000);
         assert_eq!(fixture.output.channels, 1);

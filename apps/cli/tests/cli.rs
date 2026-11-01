@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use reco_gui_lib::application_core::{
+use reco_core::application_core::{
     domain::{HistoryQuery, HistorySort, NewQueueItem, QueueItemState, SessionState},
     store::Store,
 };
@@ -48,7 +48,7 @@ impl Fixture {
         let log = directory.path().join("llama-server.jsonl");
         let server = directory.path().join("llama-server.sh");
         let fixture_server = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../fixtures/native/llamaServer.mjs")
+            .join("../../fixtures/native/llamaServer.mjs")
             .canonicalize()
             .unwrap();
         fs::write(
@@ -170,16 +170,13 @@ impl Fixture {
 
 #[test]
 fn cli_help_contract_is_exposed() {
-    assert!(reco_gui_lib::cli::HELP.contains("transcribe"));
-    assert!(reco_gui_lib::cli::HELP.contains("export SESSION_ID"));
-    assert!(reco_gui_lib::cli::HELP.contains("history"));
+    assert!(reco_cli::HELP.contains("transcribe"));
+    assert!(reco_cli::HELP.contains("export SESSION_ID"));
+    assert!(reco_cli::HELP.contains("history"));
     let fixture = Fixture::new();
     let output = fixture.run(&[Path::new("--help")]);
     assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        reco_gui_lib::cli::HELP
-    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), reco_cli::HELP);
 }
 
 #[test]

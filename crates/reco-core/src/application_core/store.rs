@@ -2703,7 +2703,10 @@ mod tests {
         let missing_index = directory.path().join("missing-index.sqlite3");
         let connection = Connection::open(&missing_index).unwrap();
         connection
-            .execute_batch(include_str!("../../../fixtures/native/schema-v5.sql"))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/native/schema-v5.sql"
+            )))
             .unwrap();
         connection
             .execute("DROP INDEX app_sessions_started_at", [])
@@ -2729,7 +2732,10 @@ mod tests {
         let invalid_json = directory.path().join("invalid-json.sqlite3");
         let connection = Connection::open(&invalid_json).unwrap();
         connection
-            .execute_batch(include_str!("../../../fixtures/native/schema-v5.sql"))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/native/schema-v5.sql"
+            )))
             .unwrap();
         connection
             .execute(
@@ -2779,7 +2785,10 @@ mod tests {
         let path = directory.path().join("fixture.sqlite3");
         let connection = Connection::open(&path).unwrap();
         connection
-            .execute_batch(include_str!("../../../fixtures/native/schema-v5.sql"))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/native/schema-v5.sql"
+            )))
             .unwrap();
         let before = fixture_data_signature(&connection);
         drop(connection);
@@ -2824,7 +2833,10 @@ mod tests {
         let path = directory.path().join("fixture.sqlite3");
         let connection = Connection::open(&path).unwrap();
         connection
-            .execute_batch(include_str!("../../../fixtures/native/schema-v5.sql"))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/native/schema-v5.sql"
+            )))
             .unwrap();
         drop(connection);
         let store = Store::open(path).unwrap();
@@ -2994,7 +3006,10 @@ mod tests {
         let path = directory.path().join("fixture.sqlite3");
         let connection = Connection::open(&path).unwrap();
         connection
-            .execute_batch(include_str!("../../../fixtures/native/schema-v5.sql"))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/native/schema-v5.sql"
+            )))
             .unwrap();
         drop(connection);
         let store = Store::open(path).unwrap();

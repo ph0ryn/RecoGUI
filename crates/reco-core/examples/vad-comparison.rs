@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use reco_gui_lib::application_core::{
+use reco_core::application_core::{
     domain::{
         ASR_CHUNK_SAMPLES, AudioFrame, NORMALIZED_SAMPLE_RATE, SplitReason, VAD_FRAME_SAMPLES,
     },
@@ -168,8 +168,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     config.validate()?;
     let mut model = if recorded.is_none() {
-        let mut model =
-            SileroOnnx::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx"))?;
+        let mut model = SileroOnnx::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx"),
+        )?;
         for _ in 0..32 {
             model.probability(&[0.0; VAD_FRAME_SAMPLES])?;
         }

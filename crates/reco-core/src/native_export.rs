@@ -556,8 +556,11 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
-        serde_json::from_str(include_str!("../../fixtures/native/export-cases.json"))
-            .expect("native export fixture must be valid")
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/native/export-cases.json"
+        )))
+        .expect("native export fixture must be valid")
     }
 
     #[test]

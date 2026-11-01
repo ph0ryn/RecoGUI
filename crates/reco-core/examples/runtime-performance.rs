@@ -4,7 +4,7 @@ use std::{
     time::Instant,
 };
 
-use reco_gui_lib::application_core::{
+use reco_core::application_core::{
     domain::{AudioFrame, NORMALIZED_SAMPLE_RATE, VAD_FRAME_SAMPLES},
     media::{NormalizedFileDecoder, PcmNormalizer},
     vad::{ProbabilityModel, SileroOnnx},
@@ -80,7 +80,8 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let arguments =
         parse_arguments().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    let vad_asset = Path::new(env!("CARGO_MANIFEST_DIR")).join("vad/silero_vad.onnx");
+    let vad_asset =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx");
 
     let report = Report {
         measured_repeats: MEASURED_REPEATS,

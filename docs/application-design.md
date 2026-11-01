@@ -12,6 +12,7 @@ Git commit で管理し、恒久的な task/change-log 文書は追加しない�
 flowchart LR
   UI["React UI"]
   Tauri["Tauri commands/events"]
+  CLI["Standalone Rust CLI"]
   Core["Rust ApplicationCore actor"]
   Store["SQLite writer + read snapshots"]
   Media["Native media pipeline"]
@@ -23,6 +24,7 @@ flowchart LR
 
   UI <-->|"typed Tauri contract"| Tauri
   Tauri <--> Core
+  CLI <--> Core
   Core --> Store
   Core --> Media
   Media --> VAD
@@ -57,15 +59,23 @@ ASR engine は DB、queue、path、VAD asset、Export、Tauri、UI event を認�
 
 ```text
 RecoGUI/
+├── Cargo.toml / Cargo.lock      # Rust workspace と依存 version の正本
 ├── src/                         # React / TypeScript
-├── src/generated/bindings.ts    # Specta が生成する tracked contract
+│   ├── features/history/        # query ごとの結果 ID・cursor・取得世代
+│   └── generated/bindings.ts    # Specta が生成する tracked contract
+├── crates/reco-core/src/         # Tauri 非依存の domain/store/media/actor/ASR/Export
+├── apps/cli/                    # 引数、標準入出力、CLI の path 解決
 ├── src-tauri/
-│   ├── src/                     # domain, store, media, core, ASR engine, commands
-│   └── vad/
-│       ├── LICENSE
-│       └── silero_vad.onnx
+│   ├── src/                     # commands/events、window、sleep、dialog の adapter
+│   └── vad/                     # bundle する Silero ONNX と LICENSE
 └── docs/
 ```
+
+Desktop と CLI は `reco-core` へ依存し、core はどちらにも依存しない。DTO、`EventSink`、audio capture と Export も core が所有し、Tauri event envelope と dialog は Desktop に残す。CLI は Tauri context を生成せず、共通 application ID と実行ファイル相対の bundle resource を使う。`pnpm check:architecture` が core/CLI の推移的 build graph に Tauri や Desktop が入らないことを検証する。
+
+`ApplicationCore::suspend()` は session を drain して停止するが、runtime lock を保持する。`shutdown()` はプロセス終了用であり、停止完了後に lock を解放する。スリープ復帰で処理を自動再開しない。
+
+履歴 entity cache と query ごとの結果 ID・sort・cursor・取得世代は別に保持する。全文検索の結果集合と全履歴の並び順は backend が決め、取得済み本文で再判定しない。query 変更時は進行中ページ取得を無効化し、focus snapshot の default cursor を検索中の cursor に混ぜない。
 
 ONNX asset の SHA-256 は起動時に検証する。Rust 側の resource から直接読み、Application Support へコピーしない。
 ASR runtime とモデルは外部依存とし、app bundle に同梱しない。

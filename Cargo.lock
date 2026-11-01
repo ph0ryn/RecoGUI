@@ -3356,7 +3356,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "reco-gui"
+name = "reco-cli"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "reco-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "zip",
+]
+
+[[package]]
+name = "reco-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -3364,7 +3378,6 @@ dependencies = [
  "cpal",
  "hound",
  "objc2",
- "objc2-app-kit",
  "objc2-av-foundation",
  "objc2-core-audio",
  "objc2-core-audio-types",
@@ -3372,7 +3385,6 @@ dependencies = [
  "objc2-foundation",
  "ort",
  "reqwest",
- "rfd",
  "rtrb",
  "rubato",
  "rusqlite",
@@ -3380,19 +3392,36 @@ dependencies = [
  "serde_json",
  "sha2",
  "specta",
- "specta-typescript",
  "symphonia",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-single-instance",
- "tauri-specta",
  "tempfile",
  "thiserror 2.0.19",
  "time",
  "tokio",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "reco-gui"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "reco-core",
+ "rfd",
+ "serde",
+ "serde_json",
+ "specta",
+ "specta-typescript",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-single-instance",
+ "tauri-specta",
+ "thiserror 2.0.19",
+ "tokio",
 ]
 
 [[package]]

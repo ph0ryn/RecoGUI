@@ -1,6 +1,6 @@
 use std::{env, process::Command, time::Duration};
 
-use reco_gui_lib::application_core::{
+use reco_core::application_core::{
     domain::{SplitReason, VadDiagnostics},
     worker::{AsrEngine, SegmentTranscribeRequest, WorkerTranscriptionConfig},
 };

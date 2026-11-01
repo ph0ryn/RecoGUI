@@ -387,7 +387,7 @@ mod tests {
             command
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../fixtures/native/llamaServer.mjs"
+                    "/../../fixtures/native/llamaServer.mjs"
                 ))
                 .env("RECOGUI_FIXTURE_SCENARIO", scenario)
                 .env(

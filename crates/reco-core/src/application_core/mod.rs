@@ -12,4 +12,5 @@ pub mod store;
 pub mod vad;
 pub mod worker;
 
+pub use contract::app_error;
 pub use core::{ApplicationCore, ApplicationCoreConfig};

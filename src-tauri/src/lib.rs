@@ -1,15 +1,12 @@
-mod api_types;
 mod app_events;
 mod application_commands;
-pub mod application_core;
-mod audio_capture;
 pub mod bindings;
-pub mod cli;
-mod native_export;
 mod paths;
 mod system_sleep;
 
 use std::sync::Arc;
+
+use reco_core::{api_types, application_core, audio_capture};
 
 use app_events::TauriEventSink;
 use application_core::{ApplicationCore, ApplicationCoreConfig};
@@ -60,16 +57,14 @@ pub fn run() {
                             Ok(()) => app.exit(0),
                             Err(error) => {
                                 let _ = core
-                                    .report_close_failure(application_core::contract::app_error(
-                                        &error,
-                                    ))
+                                    .report_close_failure(application_core::app_error(&error))
                                     .await;
                             }
                         },
                         Ok(false) => {}
                         Err(error) => {
                             if core
-                                .report_close_failure(application_core::contract::app_error(&error))
+                                .report_close_failure(application_core::app_error(&error))
                                 .await
                                 .is_err()
                             {

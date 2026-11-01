@@ -114,10 +114,12 @@ The development app uses the same Rust ASR engine as a release build. Changes to
 pnpm verify
 pnpm build
 pnpm exec tauri build --target aarch64-apple-darwin
-cargo build --locked --manifest-path src-tauri/Cargo.toml --bin reco-cli
+cargo build --locked -p reco-cli
 ```
 
 `pnpm build` creates a local build without a distribution bundle. See [`package.json`](package.json) for individual checks.
+
+Rust is a Cargo workspace: `crates/reco-core` owns the shared runtime, `apps/cli` is the standalone CLI, and `src-tauri` contains only desktop adapters. `reco-core` and `reco-cli` have no Tauri or native-dialog dependencies; `pnpm check:architecture` checks their transitive build graphs. `pnpm verify` covers every workspace package. Cargo artifacts remain under `src-tauri/target` so Tauri packaging and direct Cargo builds share one output directory.
 
 The desktop app links the Rust library as an `rlib`; standalone `staticlib` and `cdylib` artifacts are not generated.
 The ZIP dependency enables only the Deflate backend used by exports and the `time` feature used for ZIP timestamps, avoiding unused codecs and encryption dependencies.
