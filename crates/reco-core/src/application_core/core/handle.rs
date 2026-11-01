@@ -50,16 +50,12 @@ impl ApplicationCore {
             sequence: 0,
             active: None,
             resume_preparation: None,
-            auto_advance: false,
-            queue_language: None,
-            queue_preparation: None,
-            selected_model,
-            model_state: None,
-            cached_models: Vec::new(),
-            model_list_reply: None,
+            queue: QueueRuntime::default(),
+            model: ModelRuntime {
+                selected: selected_model,
+                ..ModelRuntime::default()
+            },
             exports: HashMap::new(),
-            reusable_worker: None,
-            worker_cleanups: 0,
             shutdown: None,
         };
         tokio::spawn(actor.run(receiver));

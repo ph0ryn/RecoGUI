@@ -1,15 +1,26 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct ModelRuntime {
+    pub(super) selected: Option<SelectedModel>,
+    pub(super) state: Option<api::ModelState>,
+    pub(super) cached: Vec<CachedModel>,
+    pub(super) list_reply: Option<Reply<api::ModelList>>,
+    pub(super) reusable_worker: Option<AsrEngine>,
+    pub(super) cleanups: usize,
+}
+
 impl CoreActor {
     pub(super) fn model_state(&self) -> api::ModelState {
-        self.model_state.clone().unwrap_or_else(|| api::ModelState {
-            status: if self.selected_model.is_some() {
+        self.model.state.clone().unwrap_or_else(|| api::ModelState {
+            status: if self.model.selected.is_some() {
                 api::ModelStatus::Checking
             } else {
                 api::ModelStatus::Unselected
             },
             selected: self
-                .selected_model
+                .model
+                .selected
                 .as_ref()
                 .map(|model| api::ModelReference {
                     repo_id: model.repo_id.clone(),
@@ -21,12 +32,13 @@ impl CoreActor {
     }
 
     pub(super) fn start_model_list(&mut self, reply: Reply<api::ModelList>) {
-        if self.active.is_some() && !self.cached_models.is_empty() {
+        if self.active.is_some() && !self.model.cached.is_empty() {
             respond(
                 reply,
                 Ok(api::ModelList {
                     models: self
-                        .cached_models
+                        .model
+                        .cached
                         .clone()
                         .into_iter()
                         .map(contract::cached_model)
@@ -36,7 +48,7 @@ impl CoreActor {
             );
             return;
         }
-        if self.model_list_reply.is_some() {
+        if self.model.list_reply.is_some() {
             respond(
                 reply,
                 Err(CoreError::InvalidState {
@@ -47,10 +59,11 @@ impl CoreActor {
             );
             return;
         }
-        self.model_state = Some(api::ModelState {
+        self.model.state = Some(api::ModelState {
             status: api::ModelStatus::Checking,
             selected: self
-                .selected_model
+                .model
+                .selected
                 .as_ref()
                 .map(|model| api::ModelReference {
                     repo_id: model.repo_id.clone(),
@@ -60,7 +73,7 @@ impl CoreActor {
             error: None,
         });
         self.emit_model();
-        self.model_list_reply = Some(reply);
+        self.model.list_reply = Some(reply);
         let sender = self.sender.clone();
         tokio::spawn(async move {
             let result = query_cached_models().await;
@@ -69,11 +82,11 @@ impl CoreActor {
     }
 
     pub(super) fn finish_model_list(&mut self, result: Result<Vec<CachedModel>, CoreError>) {
-        let reply = self.model_list_reply.take();
+        let reply = self.model.list_reply.take();
         let models = match result {
             Ok(models) => models,
             Err(error) => {
-                self.model_state = Some(api::ModelState {
+                self.model.state = Some(api::ModelState {
                     status: api::ModelStatus::Error,
                     selected: self.model_state().selected,
                     error: Some(contract::app_error(&error)),
@@ -86,9 +99,10 @@ impl CoreActor {
                 return;
             }
         };
-        self.cached_models = models;
+        self.model.cached = models;
         let selected = self
-            .selected_model
+            .model
+            .selected
             .as_ref()
             .map(|model| api::ModelReference {
                 repo_id: model.repo_id.clone(),
@@ -96,13 +110,13 @@ impl CoreActor {
                 file_name: model.file_name.clone(),
             });
         let selected_available = selected.as_ref().is_some_and(|selected| {
-            self.cached_models.iter().any(|candidate| {
+            self.model.cached.iter().any(|candidate| {
                 candidate.repo_id == selected.repo_id
                     && candidate.revision == selected.revision
                     && Some(&candidate.file_name) == selected.file_name.as_ref()
             })
         });
-        self.model_state = Some(api::ModelState {
+        self.model.state = Some(api::ModelState {
             status: match (&selected, selected_available) {
                 (None, _) => api::ModelStatus::Unselected,
                 (Some(_), true) => api::ModelStatus::Ready,
@@ -117,7 +131,8 @@ impl CoreActor {
                 reply,
                 Ok(api::ModelList {
                     models: self
-                        .cached_models
+                        .model
+                        .cached
                         .clone()
                         .into_iter()
                         .map(contract::cached_model)
@@ -140,21 +155,24 @@ impl CoreActor {
                 actual: "active or resume preparation in progress".into(),
             });
         }
-        if self.auto_advance || self.queue_preparation.is_some() || self.reusable_worker.is_some() {
+        if self.queue.auto_advance
+            || self.queue.preparation.is_some()
+            || self.model.reusable_worker.is_some()
+        {
             return Err(CoreError::InvalidState {
                 entity: "queue",
                 expected: "paused before changing model".into(),
                 actual: "auto advance is active".into(),
             });
         }
-        if self.cached_models.is_empty() {
+        if self.model.cached.is_empty() {
             return Err(CoreError::InvalidState {
                 entity: "model catalog",
                 expected: "models.list before model.select".into(),
                 actual: "catalog has not been loaded".into(),
             });
         }
-        if !self.cached_models.iter().any(|candidate| {
+        if !self.model.cached.iter().any(|candidate| {
             candidate.repo_id == model.repo_id
                 && candidate.revision == model.revision
                 && Some(&candidate.file_name) == model.file_name.as_ref()
@@ -170,8 +188,8 @@ impl CoreActor {
             file_name: model.file_name.clone(),
         };
         self.store.set_selected_model(selected.clone()).await?;
-        self.selected_model = Some(selected);
-        self.model_state = Some(api::ModelState {
+        self.model.selected = Some(selected);
+        self.model.state = Some(api::ModelState {
             status: api::ModelStatus::Ready,
             selected: Some(model),
             error: None,
@@ -186,13 +204,13 @@ impl CoreActor {
     }
 
     pub(super) fn release_reusable_worker(&mut self) {
-        if let Some(worker) = self.reusable_worker.take() {
+        if let Some(worker) = self.model.reusable_worker.take() {
             self.release_worker(worker);
         }
     }
 
     pub(super) fn release_worker(&mut self, worker: AsrEngine) {
-        self.worker_cleanups = self.worker_cleanups.saturating_add(1);
+        self.model.cleanups = self.model.cleanups.saturating_add(1);
         let sender = self.sender.clone();
         tokio::spawn(async move {
             shutdown_worker(worker).await;

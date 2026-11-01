@@ -11,8 +11,8 @@ pub use handle::{ApplicationCore, ApplicationCoreConfig};
 
 use export::render_history;
 use history::{get_history_detail, query_history};
-use model::query_cached_models;
-use queue::prepare_queue_items;
+use model::{ModelRuntime, query_cached_models};
+use queue::{QueueRuntime, prepare_queue_items};
 use session::fingerprint_file_async;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -227,22 +227,15 @@ struct CoreActor {
     sequence: u64,
     active: Option<ActiveSession>,
     resume_preparation: Option<ResumePreparation>,
-    auto_advance: bool,
-    queue_language: Option<String>,
-    queue_preparation: Option<(String, String)>,
-    selected_model: Option<SelectedModel>,
-    model_state: Option<api::ModelState>,
-    cached_models: Vec<CachedModel>,
-    model_list_reply: Option<Reply<api::ModelList>>,
+    queue: QueueRuntime,
+    model: ModelRuntime,
     exports: HashMap<String, CancellationToken>,
-    reusable_worker: Option<AsrEngine>,
-    worker_cleanups: usize,
     shutdown: Option<ShutdownState>,
 }
 
 impl CoreActor {
     async fn run(mut self, mut receiver: mpsc::Receiver<CoreCommand>) {
-        if self.selected_model.is_some() {
+        if self.model.selected.is_some() {
             self.finish_model_list(query_cached_models().await);
         }
         while let Some(command) = receiver.recv().await {
@@ -362,7 +355,7 @@ impl CoreActor {
                 respond(reply, Ok(()));
             }
             CoreCommand::WorkerReleased => {
-                self.worker_cleanups = self.worker_cleanups.saturating_sub(1);
+                self.model.cleanups = self.model.cleanups.saturating_sub(1);
                 self.complete_shutdown_if_idle();
             }
             CoreCommand::QueuePrepared {

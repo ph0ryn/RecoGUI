@@ -1,5 +1,17 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct QueueRuntime {
+    pub(super) auto_advance: bool,
+    pub(super) language: Option<String>,
+    pub(super) preparation: Option<QueuePreparation>,
+}
+
+pub(super) struct QueuePreparation {
+    job_id: String,
+    item_id: String,
+}
+
 impl CoreActor {
     pub(super) async fn enqueue(
         &mut self,
@@ -10,9 +22,9 @@ impl CoreActor {
         let was_empty_and_idle =
             before.items.is_empty() && self.active.is_none() && self.resume_preparation.is_none();
         let snapshot = self.store.enqueue(items).await?;
-        self.queue_language = language;
+        self.queue.language = language;
         let start_result = if was_empty_and_idle && !snapshot.items.is_empty() {
-            self.auto_advance = true;
+            self.queue.auto_advance = true;
             self.start_next_queue_item().await
         } else {
             Ok(())
@@ -26,7 +38,7 @@ impl CoreActor {
     pub(super) async fn queue_snapshot(&self) -> Result<api::QueueSnapshot, CoreError> {
         Ok(contract::queue(
             self.store.queue_snapshot().await?,
-            self.auto_advance,
+            self.queue.auto_advance,
         ))
     }
 
@@ -36,8 +48,8 @@ impl CoreActor {
     ) -> Result<api::QueueSnapshot, CoreError> {
         let revision = contract::parse_decimal(&input.expected_revision, "queue revision")?;
         self.store.reorder_queue(input.item_ids, revision).await?;
-        self.queue_preparation = None;
-        if self.active.is_none() && self.auto_advance {
+        self.queue.preparation = None;
+        if self.active.is_none() && self.queue.auto_advance {
             self.start_next_queue_item().await?;
         }
         let snapshot = self.queue_snapshot().await?;
@@ -53,8 +65,8 @@ impl CoreActor {
         self.store
             .remove_queue_item(input.item_id, revision)
             .await?;
-        self.queue_preparation = None;
-        if self.active.is_none() && self.auto_advance {
+        self.queue.preparation = None;
+        if self.active.is_none() && self.queue.auto_advance {
             self.start_next_queue_item().await?;
         }
         let snapshot = self.queue_snapshot().await?;
@@ -68,8 +80,8 @@ impl CoreActor {
     ) -> Result<api::QueueSnapshot, CoreError> {
         let revision = contract::parse_decimal(&input.expected_revision, "queue revision")?;
         let stored = self.store.clear_queue(revision).await?;
-        self.auto_advance = false;
-        self.queue_preparation = None;
+        self.queue.auto_advance = false;
+        self.queue.preparation = None;
         self.release_reusable_worker();
         let snapshot = contract::queue(stored, false);
         self.emit_queue(snapshot.clone());
@@ -96,8 +108,8 @@ impl CoreActor {
                 actual: current.revision,
             });
         }
-        self.auto_advance = true;
-        self.queue_language = input.language;
+        self.queue.auto_advance = true;
+        self.queue.language = input.language;
         if self.active.is_none() {
             self.start_next_queue_item().await?;
         }
@@ -107,8 +119,8 @@ impl CoreActor {
     }
 
     pub(super) async fn pause_queue(&mut self) -> Result<api::QueueSnapshot, CoreError> {
-        self.auto_advance = false;
-        self.queue_preparation = None;
+        self.queue.auto_advance = false;
+        self.queue.preparation = None;
         self.release_reusable_worker();
         let snapshot = self.queue_snapshot().await?;
         self.emit_queue(snapshot.clone());
@@ -118,30 +130,33 @@ impl CoreActor {
     pub(super) async fn start_next_queue_item(&mut self) -> Result<(), CoreError> {
         if self.active.is_some()
             || self.resume_preparation.is_some()
-            || !self.auto_advance
-            || self.queue_preparation.is_some()
+            || !self.queue.auto_advance
+            || self.queue.preparation.is_some()
         {
             return Ok(());
         }
         let Some(candidate) = self.store.next_pending_queue_source().await? else {
-            self.auto_advance = false;
+            self.queue.auto_advance = false;
             self.release_reusable_worker();
             return Ok(());
         };
-        let Some(model) = self.selected_model.clone() else {
-            self.auto_advance = false;
+        let Some(model) = self.model.selected.clone() else {
+            self.queue.auto_advance = false;
             self.release_reusable_worker();
             return Err(CoreError::WorkerUnavailable("no model is selected".into()));
         };
         if self.model_state().status != api::ModelStatus::Ready {
-            self.auto_advance = false;
+            self.queue.auto_advance = false;
             self.release_reusable_worker();
             return Err(CoreError::WorkerUnavailable(
                 "the selected model revision has not been verified as available".into(),
             ));
         }
         let job_id = Uuid::new_v4().to_string();
-        self.queue_preparation = Some((job_id.clone(), candidate.item_id.clone()));
+        self.queue.preparation = Some(QueuePreparation {
+            job_id: job_id.clone(),
+            item_id: candidate.item_id.clone(),
+        });
         let path = PathBuf::from(&candidate.source_path);
         let sender = self.sender.clone();
         tokio::spawn(async move {
@@ -165,15 +180,15 @@ impl CoreActor {
         model: SelectedModel,
         result: Result<FileFingerprint, CoreError>,
     ) {
-        let current = self.queue_preparation.take();
-        let is_current = current.as_ref().is_some_and(|(current_job, current_item)| {
-            current_job == &job_id && current_item == &candidate.item_id
+        let current = self.queue.preparation.take();
+        let is_current = current.as_ref().is_some_and(|pending| {
+            pending.job_id == job_id && pending.item_id == candidate.item_id
         });
         if !is_current {
-            self.queue_preparation = current;
+            self.queue.preparation = current;
             return;
         }
-        if self.active.is_some() || !self.auto_advance {
+        if self.active.is_some() || !self.queue.auto_advance {
             self.release_reusable_worker();
             self.complete_shutdown_if_idle();
             return;
@@ -198,7 +213,7 @@ impl CoreActor {
                 .map(|_| ()),
         };
         if let Err(error) = action {
-            self.auto_advance = false;
+            self.queue.auto_advance = false;
             self.release_reusable_worker();
             self.emit_error(&error);
             self.complete_shutdown_if_idle();
@@ -209,7 +224,7 @@ impl CoreActor {
                 self.emit_queue(queue);
             }
             if let Err(error) = self.start_next_queue_item().await {
-                self.auto_advance = false;
+                self.queue.auto_advance = false;
                 self.release_reusable_worker();
                 self.emit_error(&error);
             }
@@ -228,7 +243,7 @@ impl CoreActor {
             candidate.display_name,
             fingerprint,
             model,
-            self.queue_language.clone(),
+            self.queue.language.clone(),
             Some(candidate.item_id),
         )
         .await?;

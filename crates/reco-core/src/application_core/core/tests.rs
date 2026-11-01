@@ -76,16 +76,9 @@ async fn early_stop_or_pause_resolves_both_requests_when_source_preparation_fail
                 finish_reply: None,
             }),
             resume_preparation: None,
-            auto_advance: false,
-            queue_language: None,
-            queue_preparation: None,
-            selected_model: None,
-            model_state: None,
-            cached_models: Vec::new(),
-            model_list_reply: None,
+            queue: QueueRuntime::default(),
+            model: ModelRuntime::default(),
             exports: HashMap::new(),
-            reusable_worker: None,
-            worker_cleanups: 0,
             shutdown: None,
         };
         let (finish_reply, finish_response) = oneshot::channel();

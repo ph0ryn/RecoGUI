@@ -42,8 +42,8 @@ impl CoreActor {
     }
 
     pub(super) async fn shutdown(&mut self, reason: LifecycleStopReason, reply: Reply<()>) {
-        self.auto_advance = false;
-        self.queue_preparation = None;
+        self.queue.auto_advance = false;
+        self.queue.preparation = None;
         self.release_reusable_worker();
         for cancellation in self.exports.values() {
             cancellation.cancel();
@@ -85,8 +85,8 @@ impl CoreActor {
                 Err(error) => respond(reply, Err(error)),
             }
         } else if self.exports.is_empty()
-            && self.worker_cleanups == 0
-            && self.model_list_reply.is_none()
+            && self.model.cleanups == 0
+            && self.model.list_reply.is_none()
             && self.resume_preparation.is_none()
         {
             if matches!(reason, LifecycleStopReason::AppQuit) {
@@ -101,8 +101,8 @@ impl CoreActor {
     pub(super) fn complete_shutdown_if_idle(&mut self) {
         if self.active.is_none()
             && self.exports.is_empty()
-            && self.worker_cleanups == 0
-            && self.model_list_reply.is_none()
+            && self.model.cleanups == 0
+            && self.model.list_reply.is_none()
             && self.resume_preparation.is_none()
             && let Some(shutdown) = self.shutdown.take()
         {

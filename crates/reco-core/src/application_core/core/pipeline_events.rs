@@ -148,9 +148,9 @@ impl CoreActor {
                 worker,
             } => {
                 if self.is_active_run(&session_id, &run_id) {
-                    self.reusable_worker = worker;
+                    self.model.reusable_worker = worker;
                     self.finish_active(end, resume_sample).await;
-                    if self.active.is_none() && self.queue_preparation.is_none() {
+                    if self.active.is_none() && self.queue.preparation.is_none() {
                         self.release_reusable_worker();
                     }
                 } else if let Some(worker) = worker {
@@ -242,11 +242,11 @@ impl CoreActor {
                         }),
                     );
                 }
-                if self.auto_advance
+                if self.queue.auto_advance
                     && pending_end != PipelineEnd::Pause
                     && let Err(error) = self.start_next_queue_item().await
                 {
-                    self.auto_advance = false;
+                    self.queue.auto_advance = false;
                     self.emit_error(&error);
                 }
                 self.complete_shutdown_if_idle();
@@ -264,7 +264,7 @@ impl CoreActor {
         active.pipeline.finish(PipelineEnd::UserStop);
         let fatal = is_fatal_core_error(&error);
         if fatal {
-            self.auto_advance = false;
+            self.queue.auto_advance = false;
         }
         let failed = self
             .store
@@ -285,11 +285,11 @@ impl CoreActor {
             });
         }
         self.emit_error(&error);
-        if self.auto_advance
+        if self.queue.auto_advance
             && !fatal
             && let Err(next_error) = self.start_next_queue_item().await
         {
-            self.auto_advance = false;
+            self.queue.auto_advance = false;
             self.emit_error(&next_error);
         }
         self.complete_shutdown_if_idle();

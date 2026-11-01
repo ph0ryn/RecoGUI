@@ -8,7 +8,7 @@ impl CoreActor {
         token: crate::audio_capture::CaptureStartToken,
         reply: Reply<api::SessionDetail>,
     ) {
-        let Some(model) = self.selected_model.clone() else {
+        let Some(model) = self.model.selected.clone() else {
             respond(
                 reply,
                 Err(CoreError::WorkerUnavailable("no model is selected".into())),
@@ -35,7 +35,7 @@ impl CoreActor {
             );
             return;
         }
-        if self.auto_advance || self.queue_preparation.is_some() {
+        if self.queue.auto_advance || self.queue.preparation.is_some() {
             respond(
                 reply,
                 Err(CoreError::InvalidState {
@@ -249,7 +249,10 @@ impl CoreActor {
             );
             return;
         }
-        if self.auto_advance || self.queue_preparation.is_some() || self.reusable_worker.is_some() {
+        if self.queue.auto_advance
+            || self.queue.preparation.is_some()
+            || self.model.reusable_worker.is_some()
+        {
             respond(
                 reply,
                 Err(CoreError::InvalidState {
@@ -390,8 +393,8 @@ impl CoreActor {
     ) -> Result<String, CoreError> {
         if self.active.is_some()
             || self.resume_preparation.is_some()
-            || self.auto_advance
-            || self.queue_preparation.is_some()
+            || self.queue.auto_advance
+            || self.queue.preparation.is_some()
         {
             return Err(CoreError::InvalidState {
                 entity: "session",
@@ -400,7 +403,8 @@ impl CoreActor {
             });
         }
         let model = self
-            .selected_model
+            .model
+            .selected
             .clone()
             .ok_or_else(|| CoreError::WorkerUnavailable("no model is selected".into()))?;
         if self.model_state().status != api::ModelStatus::Ready {
@@ -446,7 +450,7 @@ impl CoreActor {
             None => self.store.create_session(session).await?,
         };
         let run_id = Uuid::new_v4().to_string();
-        let loaded_worker = self.reusable_worker.take();
+        let loaded_worker = self.model.reusable_worker.take();
         let pipeline = self.spawn(PipelineSpec {
             session_id: session_id.clone(),
             run_id: run_id.clone(),
