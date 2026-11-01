@@ -222,7 +222,11 @@ export function sessionStateReducer(state: SessionState, action: SessionAction):
 
       return {
         ...state,
-        activeSessionId: claimsActiveSession(session.status) ? session.id : state.activeSessionId,
+        // A history response describes state, not which interface owns the session.
+        activeSessionId:
+          state.activeSessionId === session.id && releasesActiveSession(session.status)
+            ? undefined
+            : state.activeSessionId,
         orderedSessionIds: state.orderedSessionIds.includes(session.id)
           ? state.orderedSessionIds
           : [...state.orderedSessionIds, session.id],

@@ -194,6 +194,34 @@ describe("RecoGUI", () => {
     expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
   });
 
+  it("does not claim an external session when its transcript detail is loaded", async () => {
+    const original = mockSnapshot.sessions[0];
+
+    if (!("segments" in original)) throw new Error("Expected a detail fixture");
+    const external = {
+      ...structuredClone(original),
+      id: "cli-detail-session",
+      inputKind: "file" as const,
+      status: "running" as const,
+      title: "CLI detail transcription",
+    };
+    const { segments, segmentsLoaded, ...summary } = external;
+
+    expect(segmentsLoaded).toBe(true);
+
+    bridgeMocks.getSnapshot.mockResolvedValue({
+      ...structuredClone(mockSnapshot),
+      activeSessionId: undefined,
+      sessions: [summary],
+    });
+    bridgeMocks.getSession.mockResolvedValue(external);
+    render(<App />);
+    await waitFor(() => expect(bridgeMocks.getSession).toHaveBeenCalledWith(external.id));
+    await screen.findByText(segments[0].text);
+    expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新規文字起こし/ })).toBeEnabled();
+  });
+
   it("shows the application while the engine is starting", async () => {
     let resolveSnapshot: (value: typeof mockSnapshot) => void = () => undefined;
 
