@@ -1,6 +1,6 @@
-/* oxlint-disable no-ternary */
-import { type SessionEntity } from "../../sessionState";
 import { formatDate, formatDuration, inputKindLabel } from "../sessions/presentation";
+/* oxlint-disable no-ternary */
+import { type SessionEntity } from "../sessions/state";
 import { StatusBadge } from "../sessions/statusBadge";
 
 interface HistoryRowProps {

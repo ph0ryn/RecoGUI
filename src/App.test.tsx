@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import App from "./App";
 import { demoSnapshot } from "./demo/snapshot";
 
-import type { ApplicationEvent } from "./types";
+import type { ApplicationEvent } from "./shared/types";
 
 const scrollToMock = vi.fn();
 const bridgeMocks = vi.hoisted(() => ({

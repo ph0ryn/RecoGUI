@@ -1,6 +1,6 @@
 /* oxlint-disable no-ternary */
 import { DialogFrame } from "../../shared/dialog";
-import { type InputKind, type ModelState } from "../../types";
+import { type InputKind, type ModelState } from "../../shared/types";
 import { liveStartupMessage } from "../sessions/presentation";
 import { modelStatusText } from "../settings/modelPresentation";
 

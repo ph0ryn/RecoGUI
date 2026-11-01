@@ -1,9 +1,9 @@
 /* oxlint-disable no-ternary */
 import { useState } from "react";
 
-import { type SessionEntity } from "../../sessionState";
 import { DialogActions, DialogFrame } from "../../shared/dialog";
 import { deletableStatuses } from "./policies";
+import { type SessionEntity } from "./state";
 
 export function RenameDialog({
   disabled,

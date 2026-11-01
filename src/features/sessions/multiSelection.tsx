@@ -1,7 +1,7 @@
-/* oxlint-disable no-ternary */
-import { type SessionEntity } from "../../sessionState";
 import { deletableStatuses } from "./policies";
 import { formatDuration, statusLabels } from "./presentation";
+/* oxlint-disable no-ternary */
+import { type SessionEntity } from "./state";
 
 export function MultiSelection({
   onClear,

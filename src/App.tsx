@@ -80,7 +80,7 @@ function App() {
     setDetailQuery,
     setDialog,
     setExportFormat,
-    setExportOperation,
+    dismissExport,
     setInputFilter,
     setIsFilterMenuOpen,
     setModel,
@@ -467,7 +467,7 @@ function App() {
         <ExportOperationPanel
           operation={exportOperation}
           onCancel={() => void cancelExport()}
-          onClose={() => setExportOperation(undefined)}
+          onClose={dismissExport}
           onRetry={() => void runExport(exportOperation.failedSessionIds, exportOperation.format)}
         />
       )}

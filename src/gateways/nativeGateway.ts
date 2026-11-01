@@ -1,7 +1,7 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 
-import { messageFromUnknownError } from "../errorMessage";
 import { commands, events, type LiveSource } from "../generated/bindings";
+import { messageFromUnknownError } from "../shared/errorMessage";
 import {
   mapSummary,
   mapDetail,
@@ -26,7 +26,7 @@ import type {
   QueueSnapshot,
   SessionDetail,
   SessionSummary,
-} from "../types";
+} from "../shared/types";
 import type { RecoGateway, StartSessionInput } from "./gateway";
 
 async function currentSession(sessionId: string): Promise<SessionSummary> {

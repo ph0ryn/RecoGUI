@@ -5,7 +5,7 @@ import {
   eventsAfterSnapshot,
   incrementDecimalString,
   type SequencedEvent,
-} from "./eventSequence";
+} from "../shared/eventSequence";
 
 type Unlisten = () => void;
 

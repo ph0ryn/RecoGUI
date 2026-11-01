@@ -1,5 +1,5 @@
 /* oxlint-disable no-ternary, no-nested-ternary */
-import { type SessionStatus } from "../../types";
+import { type SessionStatus } from "../../shared/types";
 import { statusLabels } from "./presentation";
 
 export function StatusBadge({ status }: { status: SessionStatus }) {

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { initialSessionState, sessionStateReducer } from "./sessionState";
+import { initialSessionState, sessionStateReducer } from "./state";
 
 import type {
   PersistedSegmentReceipt,
   SessionDetail,
   SessionSummary,
   TranscriptSegment,
-} from "./types";
+} from "../../shared/types";
 
 function summary(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {

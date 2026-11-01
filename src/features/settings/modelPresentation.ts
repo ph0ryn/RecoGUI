@@ -1,4 +1,4 @@
-import { type ModelState } from "../../types";
+import { type ModelState } from "../../shared/types";
 
 export function modelKey(model: {
   repoId: string;

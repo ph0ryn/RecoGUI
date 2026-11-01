@@ -1,5 +1,5 @@
-import { type SessionEntity } from "../../sessionState";
-import { type InputKind, type SessionStatus } from "../../types";
+import { type InputKind, type SessionStatus } from "../../shared/types";
+import { type SessionEntity } from "./state";
 
 const terminalStatuses: SessionStatus[] = ["completed", "stopped", "failed", "abandoned"];
 

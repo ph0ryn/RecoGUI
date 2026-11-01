@@ -2,10 +2,10 @@
 import { useEffect, useState } from "react";
 
 import packageMetadata from "../../../package.json";
-import { messageFromUnknownError } from "../../errorMessage";
 import { recoBridge } from "../../gateways/recoGateway";
 import { DialogActions, DialogFrame } from "../../shared/dialog";
-import { type AudioInput, type CachedModelRevision, type ModelState } from "../../types";
+import { messageFromUnknownError } from "../../shared/errorMessage";
+import { type AudioInput, type CachedModelRevision, type ModelState } from "../../shared/types";
 import { modelKey, modelStatusText } from "./modelPresentation";
 
 export function SettingsDialog({

@@ -1,8 +1,8 @@
 import { bench, describe } from "vitest";
 
-import { initialSessionState, sessionStateReducer, type SessionState } from "./sessionState";
+import { initialSessionState, sessionStateReducer, type SessionState } from "./state";
 
-import type { PersistedSegmentReceipt, SessionDetail, TranscriptSegment } from "./types";
+import type { PersistedSegmentReceipt, SessionDetail, TranscriptSegment } from "../../shared/types";
 
 function segment(sequence: number): TranscriptSegment {
   return {

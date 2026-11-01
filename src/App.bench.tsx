@@ -5,7 +5,7 @@ import { afterAll, beforeAll, bench, expect, vi } from "vitest";
 import App from "./App";
 import { demoSnapshot } from "./demo/snapshot";
 
-import type { ApplicationEvent } from "./types";
+import type { ApplicationEvent } from "./shared/types";
 
 const bridge = vi.hoisted(() => ({
   eventHandler: undefined as ((event: ApplicationEvent) => void) | undefined,

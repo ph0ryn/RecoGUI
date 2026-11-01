@@ -1,5 +1,5 @@
 /* oxlint-disable no-ternary */
-import { type QueueItem, type QueueSnapshot } from "../../types";
+import { type QueueItem, type QueueSnapshot } from "../../shared/types";
 
 interface QueuePanelProps {
   disabled: boolean;

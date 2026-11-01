@@ -12,7 +12,7 @@ import type {
   ModelState,
   QueueSnapshot,
   SessionDetail,
-} from "../types";
+} from "../shared/types";
 
 export interface StartSessionInput {
   deviceId?: string;

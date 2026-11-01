@@ -18,7 +18,7 @@ import type {
   SessionStatus,
   SessionSummary,
   TranscriptSegment,
-} from "../types";
+} from "../shared/types";
 
 function mapSegment(sessionId: string, value: ContractTranscriptSegment): TranscriptSegment {
   return {

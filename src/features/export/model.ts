@@ -1,4 +1,4 @@
-import { type ExportFormat } from "../../types";
+import { type ExportFormat } from "../../shared/types";
 
 export interface ExportOperation {
   failedSessionIds: string[];

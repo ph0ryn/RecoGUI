@@ -1,4 +1,4 @@
-import type { EngineSnapshot } from "../types";
+import type { EngineSnapshot } from "../shared/types";
 
 const now = Date.now();
 

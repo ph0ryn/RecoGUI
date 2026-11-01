@@ -1,38 +1,30 @@
 /* oxlint-disable no-ternary, no-nested-ternary */
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { loadAppPreferences, saveAppPreferences } from "../appPreferences";
-import { messageFromUnknownError } from "../errorMessage";
-import { newestRevisionedValue } from "../eventSequence";
-import { type ExportOperation } from "../features/export/model";
+import { useExportController } from "../features/export/useExportController";
 import { dayGroup } from "../features/history/presentation";
 import { useHistoryQuery } from "../features/history/useHistoryQuery";
+import { useQueueController } from "../features/queue/useQueueController";
 import { deletableStatuses } from "../features/sessions/policies";
+import {
+  initialSessionState,
+  type SessionEntity,
+  sessionStateReducer,
+} from "../features/sessions/state";
+import { useAudioPreferences } from "../features/settings/useAudioPreferences";
 import { recoBridge } from "../gateways/recoGateway";
-import { initialSessionState, type SessionEntity, sessionStateReducer } from "../sessionState";
+import { messageFromUnknownError } from "../shared/errorMessage";
 import {
   type ApplicationEvent,
-  type AudioInput,
   type EngineSnapshot,
-  type ExportFormat,
   type InputKind,
   type ModelState,
-  type QueueSnapshot,
   type SessionStatus,
-} from "../types";
-import { useApplicationCore } from "../useApplicationCore";
+} from "../shared/types";
+import { useApplicationCore } from "./useApplicationCore";
+import { usePaneSizing } from "./usePaneSizing";
 
 export function useRecoApplication() {
-  const [initialPreferences] = useState(loadAppPreferences);
   const [sessionState, dispatchSessions] = useReducer(sessionStateReducer, initialSessionState);
   const [model, setModel] = useState<ModelState>({ selected: null, status: "unselected" });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -49,21 +41,26 @@ export function useRecoApplication() {
     "new" | "rename" | "delete" | "export" | "settings" | "close" | "forceClose" | null
   >(null);
   const [closeRequest, setCloseRequest] = useState<{ error?: string; sessionId?: string }>();
-  const [exportFormat, setExportFormat] = useState<ExportFormat>("timestampedTxt");
+
   const [isWorking, setIsWorking] = useState(false);
   const [isStartingLive, setIsStartingLive] = useState(false);
   const [toast, setToast] = useState<string>();
-  const [paneWidth, setPaneWidth] = useState(320);
+  const { paneWidth, appStyle, resizePane, resizePaneWithKeyboard } = usePaneSizing();
+
   const [autoFollow, setAutoFollow] = useState(true);
-  const [selectedDeviceId, setSelectedDeviceId] = useState(initialPreferences.defaultInputDeviceId);
-  const [selectedLanguage, setSelectedLanguage] = useState(
-    initialPreferences.transcriptionLanguage,
-  );
-  const [audioInputs, setAudioInputs] = useState<AudioInput[]>([]);
-  const [exportOperation, setExportOperation] = useState<ExportOperation>();
+  const {
+    audioInputs,
+    selectedDeviceId,
+    selectedLanguage,
+    selectedAudioInputLabel,
+    setSelectedDeviceId,
+    setSelectedLanguage,
+  } = useAudioPreferences(dialog);
+
   const [sessionProgress, setSessionProgress] = useState<Record<string, number>>({});
-  const [queue, setQueue] = useState<QueueSnapshot>(emptyQueue);
-  const [isQueueWorking, setIsQueueWorking] = useState(false);
+  const { queue, isQueueWorking, applyQueue, updateQueue, reorderQueueItem } =
+    useQueueController(setToast);
+
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     session: SessionEntity;
@@ -84,23 +81,6 @@ export function useRecoApplication() {
     [sessionState.orderedSessionIds, sessionState.sessionsById],
   );
   const { activeSessionId } = sessionState;
-
-  useEffect(() => {
-    saveAppPreferences({
-      defaultInputDeviceId: selectedDeviceId,
-      transcriptionLanguage: selectedLanguage,
-    });
-  }, [selectedDeviceId, selectedLanguage]);
-
-  useEffect(() => {
-    void recoBridge.listAudioInputs().then((availableInputs) => {
-      setAudioInputs(availableInputs);
-
-      if (selectedDeviceId && !availableInputs.some(({ id }) => id === selectedDeviceId)) {
-        setSelectedDeviceId("");
-      }
-    });
-  }, [dialog, selectedDeviceId]);
 
   const history = useHistoryQuery(
     {
@@ -138,6 +118,24 @@ export function useRecoApplication() {
   const activeSession = sessions.find(({ id }) => id === activeSessionId);
   const selectedSessions = sessions.filter(({ id }) => selectedIds.has(id));
   const selectedSession = selectedSessions.length === 1 ? selectedSessions[0] : undefined;
+  const {
+    exportFormat,
+    exportOperation,
+    setExportFormat,
+    dismissExport,
+    cancelExport,
+    runExport,
+    exportSelected,
+    copySelected,
+    handleExportEvent,
+  } = useExportController({
+    hideDialog: () => setDialog(null),
+    selectedSessions,
+    sessions,
+    setIsWorking,
+    setToast,
+  });
+
   const displayGroups = useMemo(() => {
     if (sortOrder === "longest") {
       return [["長い順", orderedSessions.filter(({ id }) => id !== activeSessionId)]] as [
@@ -177,13 +175,6 @@ export function useRecoApplication() {
     },
     applicationCoreSubscriptions,
   );
-
-  const selectedAudioInput = selectedDeviceId
-    ? audioInputs.find(({ id }) => id === selectedDeviceId)
-    : audioInputs.find(({ isDefault }) => isDefault);
-  const selectedAudioInputLabel = selectedAudioInput
-    ? `${selectedAudioInput.name}${selectedAudioInput.isDefault ? " (システム既定)" : ""}`
-    : "入力デバイスなし";
 
   useEffect(() => {
     if (selectedIds.size === 1) {
@@ -418,7 +409,7 @@ export function useRecoApplication() {
   }, [isFilterMenuOpen]);
 
   function handleApplicationSnapshot(snapshot: EngineSnapshot): void {
-    setQueue((current) => newestRevisionedValue(current, snapshot.queue));
+    applyQueue(snapshot.queue);
 
     dispatchSessions({
       activeSessionId: snapshot.activeSessionId,
@@ -487,7 +478,7 @@ export function useRecoApplication() {
 
         return;
       case "queue.changed":
-        setQueue((current) => newestRevisionedValue(current, message.queue));
+        applyQueue(message.queue);
 
         return;
       case "model.changed":
@@ -495,34 +486,8 @@ export function useRecoApplication() {
 
         return;
       case "export.progress":
-        setExportOperation((current) =>
-          current
-            ? {
-                ...current,
-                operationId: message.operationId,
-                progress: message.totalItems ? message.completedItems / message.totalItems : 0,
-                state: "running",
-              }
-            : current,
-        );
-
-        return;
       case "export.finished":
-        setExportOperation((current) =>
-          current
-            ? {
-                ...current,
-                failedSessionIds: message.failedSessionIds,
-                operationId: message.operationId,
-                progress: 1,
-                state: message.canceled
-                  ? "canceled"
-                  : message.failedSessionIds.length
-                    ? "failed"
-                    : "completed",
-              }
-            : current,
-        );
+        handleExportEvent(message);
 
         return;
       case "close.confirmationRequired":
@@ -593,36 +558,6 @@ export function useRecoApplication() {
     document.querySelector<HTMLButtonElement>(`[data-session-id="${next.id}"]`)?.focus();
   }
 
-  function resizePane(event: ReactPointerEvent<HTMLDivElement>): void {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const startX = event.clientX;
-    const startWidth = paneWidth;
-
-    function move(pointerEvent: PointerEvent): void {
-      setPaneWidth(Math.max(280, Math.min(420, startWidth + pointerEvent.clientX - startX)));
-    }
-
-    function stop(): void {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    }
-
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-  }
-
-  function resizePaneWithKeyboard(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
-      return;
-    }
-
-    event.preventDefault();
-
-    setPaneWidth((current) =>
-      Math.max(280, Math.min(420, current + (event.key === "ArrowRight" ? 10 : -10))),
-    );
-  }
-
   async function startSession(inputKind: InputKind): Promise<void> {
     setIsWorking(true);
 
@@ -634,7 +569,7 @@ export function useRecoApplication() {
           return;
         }
 
-        setQueue((current) => newestRevisionedValue(current, result.queue));
+        applyQueue(result.queue);
         setDialog(null);
         setToast("音声ファイルを処理キューへ追加しました。");
 
@@ -679,7 +614,7 @@ export function useRecoApplication() {
       if (session?.inputKind === "file") {
         const snapshot = await recoBridge.pauseQueue();
 
-        setQueue((current) => newestRevisionedValue(current, snapshot));
+        applyQueue(snapshot);
       }
 
       await recoBridge.pauseSession(sessionId);
@@ -719,49 +654,6 @@ export function useRecoApplication() {
     }
   }
 
-  async function updateQueue(
-    action: () => Promise<QueueSnapshot>,
-    failureMessage: string,
-  ): Promise<void> {
-    setIsQueueWorking(true);
-
-    try {
-      const snapshot = await action();
-
-      setQueue((current) => newestRevisionedValue(current, snapshot));
-    } catch {
-      try {
-        const snapshot = await recoBridge.getQueueState();
-
-        setQueue((current) => newestRevisionedValue(current, snapshot));
-      } catch {
-        // The event stream may still reconcile the canonical queue state.
-      }
-
-      setToast(failureMessage);
-    } finally {
-      setIsQueueWorking(false);
-    }
-  }
-
-  function reorderQueueItem(itemId: string, offset: -1 | 1): void {
-    const index = queue.items.findIndex(({ id }) => id === itemId);
-    const nextIndex = index + offset;
-
-    if (index < 0 || nextIndex < 0 || nextIndex >= queue.items.length) {
-      return;
-    }
-
-    const itemIds = queue.items.map(({ id }) => id);
-
-    [itemIds[index], itemIds[nextIndex]] = [itemIds[nextIndex], itemIds[index]];
-
-    void updateQueue(
-      () => recoBridge.reorderQueue(queue.revision, itemIds),
-      "キューの順序を変更できませんでした。",
-    );
-  }
-
   async function deleteSelected(): Promise<void> {
     const ids = selectedSessions.map(({ id }) => id);
 
@@ -791,83 +683,6 @@ export function useRecoApplication() {
     }
   }
 
-  async function runExport(sessionIds: string[], format: ExportFormat): Promise<void> {
-    setIsWorking(true);
-    setDialog(null);
-    setExportOperation({ failedSessionIds: [], format, progress: 0, sessionIds, state: "running" });
-
-    try {
-      const sessionTitle = sessions.find(({ id }) => id === sessionIds[0])?.title;
-
-      if (!sessionTitle) {
-        throw new Error("Export session is unavailable");
-      }
-
-      const result = await recoBridge.exportSessions(sessionIds, format, sessionTitle);
-
-      if (result.canceled) {
-        setExportOperation(undefined);
-
-        return;
-      }
-
-      setExportOperation((current) => {
-        const operationId = result.operationId ?? current?.operationId;
-
-        if (
-          operationId &&
-          current?.operationId === operationId &&
-          ["canceled", "completed", "failed"].includes(current.state)
-        ) {
-          return current;
-        }
-
-        return {
-          failedSessionIds: result.failedSessionIds ?? [],
-          format,
-          operationId,
-          progress: result.completed ? 1 : (current?.progress ?? 0),
-          sessionIds,
-          state: result.failedSessionIds?.length
-            ? "failed"
-            : result.completed
-              ? "completed"
-              : "running",
-        };
-      });
-    } catch {
-      setExportOperation((current) => (current ? { ...current, state: "failed" } : current));
-      setToast("書き出しを開始できませんでした。");
-    } finally {
-      setIsWorking(false);
-    }
-  }
-
-  async function exportSelected(): Promise<void> {
-    await runExport(
-      selectedSessions.map(({ id }) => id),
-      exportFormat,
-    );
-  }
-
-  async function copySelected(): Promise<void> {
-    setIsWorking(true);
-
-    try {
-      await recoBridge.copySessions(
-        selectedSessions.map(({ id }) => id),
-        exportFormat,
-      );
-
-      setDialog(null);
-      setToast("コピーしました。");
-    } catch {
-      setToast("コピーできませんでした。");
-    } finally {
-      setIsWorking(false);
-    }
-  }
-
   async function renameSession(title: string): Promise<void> {
     if (!renameTarget) {
       return;
@@ -886,21 +701,6 @@ export function useRecoApplication() {
       setToast("名前を変更できませんでした。");
     } finally {
       setIsWorking(false);
-    }
-  }
-
-  async function cancelExport(): Promise<void> {
-    if (!exportOperation?.operationId) {
-      return;
-    }
-
-    setExportOperation((current) => (current ? { ...current, state: "canceling" } : current));
-
-    try {
-      await recoBridge.cancelExport(exportOperation.operationId);
-    } catch {
-      setExportOperation((current) => (current ? { ...current, state: "running" } : current));
-      setToast("Exportを中断できませんでした。");
     }
   }
 
@@ -948,8 +748,6 @@ export function useRecoApplication() {
     window.setTimeout(() => (dialogInvokerRef.current ?? newButtonRef.current)?.focus(), 0);
   }
 
-  const appStyle = { "--history-width": `${paneWidth}px` } as CSSProperties;
-
   return {
     activeSession,
     activeSessionId,
@@ -965,6 +763,7 @@ export function useRecoApplication() {
     deleteSelected,
     detailQuery,
     dialog,
+    dismissExport,
     displayGroups,
     exportFormat,
     exportOperation,
@@ -1012,7 +811,6 @@ export function useRecoApplication() {
     setDetailQuery,
     setDialog,
     setExportFormat,
-    setExportOperation,
     setInputFilter,
     setIsFilterMenuOpen,
     setModel,
@@ -1036,5 +834,3 @@ const applicationCoreSubscriptions = {
   getSnapshot: () => recoBridge.getSnapshot(),
   subscribe: (handler: (event: ApplicationEvent) => void) => recoBridge.onApplicationEvent(handler),
 };
-
-const emptyQueue: QueueSnapshot = { autoAdvanceEnabled: false, items: [], revision: "0" };

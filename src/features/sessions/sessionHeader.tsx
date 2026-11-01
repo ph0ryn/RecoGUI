@@ -1,6 +1,6 @@
-/* oxlint-disable no-ternary, no-nested-ternary */
-import { type SessionEntity } from "../../sessionState";
 import { canResumeSession, deletableStatuses, isLiveInput, pausableStatuses } from "./policies";
+/* oxlint-disable no-ternary, no-nested-ternary */
+import { type SessionEntity } from "./state";
 
 interface SessionHeaderProps {
   detailQuery: string;

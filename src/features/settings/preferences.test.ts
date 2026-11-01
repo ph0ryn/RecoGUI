@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultAppPreferences, loadAppPreferences, saveAppPreferences } from "./appPreferences";
+import { defaultAppPreferences, loadAppPreferences, saveAppPreferences } from "./preferences";
 
 function createStorage(): Storage {
   const values = new Map<string, string>();

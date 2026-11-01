@@ -1,5 +1,5 @@
 /* oxlint-disable no-ternary */
-import { type InputKind, type SessionStatus } from "../../types";
+import { type InputKind, type SessionStatus } from "../../shared/types";
 
 export const statusLabels: Record<SessionStatus, string> = {
   abandoned: "異常終了",

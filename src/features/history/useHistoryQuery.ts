@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { recoBridge } from "../../gateways/recoGateway";
 
-import type { EngineSnapshot, HistoryPage, HistoryQuery } from "../../types";
+import type { EngineSnapshot, HistoryPage, HistoryQuery } from "../../shared/types";
 
 interface QueryResult {
   identity: object;

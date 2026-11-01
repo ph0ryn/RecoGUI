@@ -12,7 +12,7 @@ import type {
   ModelState,
   QueueSnapshot,
   SessionDetail,
-} from "../types";
+} from "../shared/types";
 import type { RecoGateway, StartSessionInput } from "./gateway";
 
 const demoQueueSnapshot: QueueSnapshot = {

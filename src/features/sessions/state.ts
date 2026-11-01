@@ -1,4 +1,4 @@
-import { compareDecimalStrings } from "./eventSequence";
+import { compareDecimalStrings } from "../../shared/eventSequence";
 
 /* oxlint-disable no-ternary */
 import type {
@@ -7,7 +7,7 @@ import type {
   SessionStatus,
   SessionSummary,
   TranscriptSegment,
-} from "./types";
+} from "../../shared/types";
 
 export interface SessionEntity extends SessionSummary {
   segments: TranscriptSegment[];

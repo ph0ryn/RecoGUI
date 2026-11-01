@@ -1,10 +1,10 @@
 /* oxlint-disable no-ternary, no-nested-ternary */
 import { memo } from "react";
 
-import { type SessionEntity } from "../../sessionState";
-import { type TranscriptSegment } from "../../types";
+import { type TranscriptSegment } from "../../shared/types";
 import { canResumeSession, isLiveInput } from "./policies";
 import { formatTimestamp, statusLabels } from "./presentation";
+import { type SessionEntity } from "./state";
 
 interface TranscriptProps {
   autoFollow: boolean;

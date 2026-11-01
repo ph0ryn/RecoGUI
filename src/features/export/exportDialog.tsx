@@ -1,7 +1,7 @@
-/* oxlint-disable no-ternary, no-nested-ternary */
-import { type SessionEntity } from "../../sessionState";
 import { DialogActions, DialogFrame } from "../../shared/dialog";
-import { type ExportFormat } from "../../types";
+import { type ExportFormat } from "../../shared/types";
+/* oxlint-disable no-ternary, no-nested-ternary */
+import { type SessionEntity } from "../sessions/state";
 import { exportFormats, exportLabels, type ExportOperation } from "./model";
 
 export function ExportDialog({
