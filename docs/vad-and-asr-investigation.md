@@ -87,9 +87,9 @@ FireRed公式の97.57% F1も[別の非ストリーミング評価](https://githu
 
 ## ASR側の比較
 
-現行の[segmenter](../src-tauri/src/application_core/vad/segmenter.rs)は800 msの無音で区間を確定する。
-[ASR engine](../src-tauri/src/application_core/worker/engine.rs)は30秒を超えた区間をさらに30秒ごとに分け、
-[llama-server prompt](../src-tauri/src/application_core/worker/llama_server.rs)は空のsystem messageで、前区間の本文を渡さない。
+現行の[segmenter](../crates/reco-core/src/application_core/vad/segmenter.rs)は800 msの無音で区間を確定する。
+[ASR engine](../crates/reco-core/src/application_core/worker/engine.rs)は30秒を超えた区間をさらに30秒ごとに分け、
+[llama-server prompt](../crates/reco-core/src/application_core/worker/llama_server.rs)は空のsystem messageで、前区間の本文を渡さない。
 
 冒頭180秒を同じQwenモデルで比較した。
 日本語指定と分割を分けて試し、次の差を確認した。
@@ -171,7 +171,7 @@ Whisper系も含めたASRモデルの比較である。
 入力と出力の内容はローカルに保存し、Gitには実音源・全文・比較用モデル重みを追加しない。
 
 ```sh
-cargo run --manifest-path src-tauri/Cargo.toml --locked --release \
+cargo run -p reco-core --locked --release \
   --example vad-comparison -- /path/to/audio.m4a /tmp/silero-report.json
 ```
 
@@ -180,7 +180,7 @@ JSONには確率列、設定、各区間の開始・終了・発行sample、推�
 候補の512 samplesごとの確率配列を渡すと、本体のsegmenterへreplayできる。
 
 ```sh
-cargo run --manifest-path src-tauri/Cargo.toml --locked --release \
+cargo run -p reco-core --locked --release \
   --example vad-comparison -- /path/to/audio.m4a /tmp/candidate-report.json \
   /tmp/candidate-probabilities.json 2000 25000 30000
 ```

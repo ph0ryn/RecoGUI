@@ -32,22 +32,6 @@ impl AppPaths {
             vad_asset,
         })
     }
-
-    pub fn resolve_cli() -> Result<Self, PathError> {
-        let context = crate::app_context();
-        let home = std::env::var_os("HOME").ok_or(PathError::AppDataUnavailable)?;
-        let root = PathBuf::from(home)
-            .join("Library/Application Support")
-            .join(&context.config().identifier);
-        std::fs::create_dir_all(&root)?;
-        let resource =
-            tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default())
-                .map_err(|_| PathError::VadAssetMissing)?;
-        Ok(Self {
-            database: root.join("reco.sqlite3"),
-            vad_asset: find_vad_asset(resource)?,
-        })
-    }
 }
 
 fn resolve_vad_asset(app: &AppHandle) -> Result<PathBuf, PathError> {
@@ -65,4 +49,14 @@ fn find_vad_asset(resource: PathBuf) -> Result<PathBuf, PathError> {
         .into_iter()
         .find(|path| path.is_file())
         .ok_or(PathError::VadAssetMissing)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn desktop_and_cli_share_the_application_data_namespace() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], reco_core::APPLICATION_ID);
+    }
 }

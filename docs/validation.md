@@ -12,8 +12,8 @@ pnpm verify
 pnpm build
 ```
 
-`pnpm verify` は Rust、TypeScript、生成 bindings、frontend build を検証する。生成 bindings は write mode と
-`--check` mode の両方を CI で実行し、手動編集や起動時生成を許可しない。Rust の dependency は lockfile と pinned version を使う。
+`pnpm verify` は Rust、TypeScript、生成 bindings、frontend build を検証する。生成 bindings は
+`pnpm check:bindings` で tracked file との一致を確認する。変更時は `pnpm generate:bindings` で更新し、手動編集や起動時生成は行わない。Rust の dependency は lockfile と pinned version を使う。
 
 変更範囲を絞る場合は次を使用する。
 
@@ -25,10 +25,10 @@ pnpm test
 pnpm check:bindings
 ```
 
-Rust の対象は `src-tauri/Cargo.toml` を正本とする。Markdown は package に専用設定がない場合、
+Rust の対象は root `Cargo.toml` の workspace 全 member を正本とする。core/CLI の個別 compile と workspace 全体の検証を `pnpm verify` で行う。Markdown は package に専用設定がない場合、
 `nix run nixpkgs/nixpkgs-unstable#rumdl check --fix docs/requirements.md docs/application-design.md docs/validation.md` を使用する。
 
-Release CI の dev/test debug 情報は `line-tables-only` とする。CI と同じ設定で検証する場合は次を使用する。
+CI の dev/test debug 情報は `line-tables-only` とする。CI と同じ設定で検証する場合は次を使用する。
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=line-tables-only \
@@ -38,6 +38,16 @@ pnpm verify
 
 ファイル名と行番号を含む backtrace、debug assertion、整数 overflow 検査は維持し、release profile とローカル開発の設定は変更しない。
 desktop app の library は `rlib` のみを生成する。crate type を変更した場合は生成 bindings と `.app` の build を確認する。
+
+## CI と bundle smoke
+
+[branch push / pull request の CI](../.github/workflows/check.yml) は macOS で `pnpm verify` と配布用 build を実行する。[release CI](../.github/workflows/release.yml) は version tag のみを対象に公開する。両者は同じ [release build script](../.github/scripts/build-release.sh) を使う。
+
+```sh
+bash .github/scripts/build-release.sh build --target aarch64-apple-darwin --bundles app --no-sign
+```
+
+script は単独 package の `reco-cli` を build し、生成した app の `Contents/MacOS` へ入れ、ad-hoc 署名を検証して DMG を作る。ユーザーのインストール済み app は置き換えない。branch/PR の CI は公開せず、空の一時 HOME で bundle 内の CLI の `history` が空の JSON 配列を返すことも検証する。これは CLI の起動、bundle 相対の VAD resource 解決と一時 DB の作成を確認する smoke であり、実モデルの認識や実機の録音は検証しない。
 
 ## Fixture と Store
 
@@ -77,12 +87,12 @@ RECOGUI_TEST_MODEL_REPO=ggml-org/Qwen3-ASR-0.6B-GGUF \
 RECOGUI_TEST_MODEL_REVISION=<revision> \
 RECOGUI_TEST_MODEL_FILE=Qwen3-ASR-0.6B-Q8_0.gguf \
 RECOGUI_TEST_AUDIO=/path/to/16khz.wav \
-cargo test --manifest-path src-tauri/Cargo.toml --test native_asr -- --ignored --nocapture --test-threads=1
+cargo test -p reco-core --test native_asr -- --ignored --nocapture --test-threads=1
 ```
 
 日本語指定、自動判定、repetition penalty 指定と 30 秒超の音声を処理し、本文・検出言語・生成診断を検証する。
 unload、reload、shutdown、engine 破棄後に子プロセスが残らないことも確認する。
-同じ環境変数で `cargo test --manifest-path src-tauri/Cargo.toml queued_file_reaches_persisted_transcript_with_native_asr -- --ignored --nocapture`
+同じ環境変数で `cargo test -p reco-core queued_file_reaches_persisted_transcript_with_native_asr -- --ignored --nocapture`
 を実行すると、一時 DB と実ファイルを使い、queue から履歴の確定 segment まで確認できる。
 
 ## パフォーマンスの再計測
@@ -92,8 +102,8 @@ unload、reload、shutdown、engine 破棄後に子プロセスが残らない�
 benchmarkの実行は通常のテストgateに含めず、変更前後で同じ入力と実行条件を使用する。
 
 ```sh
-pnpm exec vitest bench --run src/App.bench.tsx src/sessionState.bench.ts --maxWorkers 1
-cargo run --manifest-path src-tauri/Cargo.toml --locked --release \
+pnpm exec vitest bench --run src/App.bench.tsx src/features/sessions/state.bench.ts --maxWorkers 1
+cargo run -p reco-core --locked --release \
   --target aarch64-apple-darwin --example runtime-performance -- \
   --vad-frames 8192 --wav /path/to/input.wav
 ```

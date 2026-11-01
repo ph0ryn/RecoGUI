@@ -6,9 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { mockSnapshot } from "./mockData";
+import { demoSnapshot } from "./demo/snapshot";
 
-import type { ApplicationEvent } from "./types";
+import type { ApplicationEvent } from "./shared/types";
 
 const scrollToMock = vi.fn();
 const bridgeMocks = vi.hoisted(() => ({
@@ -43,7 +43,7 @@ const bridgeMocks = vi.hoisted(() => ({
   stopSession: vi.fn(),
 }));
 
-vi.mock("./bridge", () => ({
+vi.mock("./gateways/recoGateway", () => ({
   recoBridge: bridgeMocks,
 }));
 
@@ -73,8 +73,8 @@ beforeAll(() => {
 beforeEach(() => {
   localStorage.clear();
   bridgeMocks.getSession.mockImplementation((sessionId: string) => {
-    const session = mockSnapshot.sessions.find(({ id }) => id === sessionId) ?? {
-      ...mockSnapshot.sessions[0],
+    const session = demoSnapshot.sessions.find(({ id }) => id === sessionId) ?? {
+      ...demoSnapshot.sessions[0],
       id: sessionId,
       segments: [],
       segmentsLoaded: true,
@@ -84,8 +84,8 @@ beforeEach(() => {
 
     return Promise.resolve(structuredClone(session));
   });
-  bridgeMocks.getSnapshot.mockResolvedValue(structuredClone(mockSnapshot));
-  bridgeMocks.getModelState.mockResolvedValue(structuredClone(mockSnapshot.model));
+  bridgeMocks.getSnapshot.mockResolvedValue(structuredClone(demoSnapshot));
+  bridgeMocks.getModelState.mockResolvedValue(structuredClone(demoSnapshot.model));
   bridgeMocks.listModels.mockResolvedValue({
     models: [
       {
@@ -106,9 +106,9 @@ beforeEach(() => {
         supportedLanguages: ["English"],
       },
     ],
-    state: structuredClone(mockSnapshot.model),
+    state: structuredClone(demoSnapshot.model),
   });
-  bridgeMocks.selectModel.mockResolvedValue(structuredClone(mockSnapshot.model));
+  bridgeMocks.selectModel.mockResolvedValue(structuredClone(demoSnapshot.model));
   const queue = { autoAdvanceEnabled: false, items: [], revision: "0" };
 
   bridgeMocks.getQueueState.mockResolvedValue(structuredClone(queue));
@@ -125,8 +125,8 @@ beforeEach(() => {
   bridgeMocks.clearQueue.mockResolvedValue(structuredClone(queue));
   bridgeMocks.removeQueueItem.mockResolvedValue(structuredClone(queue));
   bridgeMocks.reorderQueue.mockResolvedValue(structuredClone(queue));
-  bridgeMocks.listHistory.mockResolvedValue({ items: structuredClone(mockSnapshot.sessions) });
-  bridgeMocks.searchHistory.mockResolvedValue({ items: structuredClone(mockSnapshot.sessions) });
+  bridgeMocks.listHistory.mockResolvedValue({ items: structuredClone(demoSnapshot.sessions) });
+  bridgeMocks.searchHistory.mockResolvedValue({ items: structuredClone(demoSnapshot.sessions) });
   bridgeMocks.onApplicationEvent.mockImplementation(
     (handler: (event: ApplicationEvent) => void) => {
       bridgeMocks.eventHandler = handler;
@@ -142,7 +142,7 @@ beforeEach(() => {
   bridgeMocks.resumeSession.mockClear();
   bridgeMocks.startSession.mockReset();
   bridgeMocks.startSession.mockResolvedValue({
-    ...structuredClone(mockSnapshot.sessions[0]),
+    ...structuredClone(demoSnapshot.sessions[0]),
     id: "new-session",
     status: "running",
     title: "新しい録音",
@@ -166,9 +166,9 @@ async function renderLoadedApp() {
 
 function useInactiveSnapshot() {
   bridgeMocks.getSnapshot.mockResolvedValue({
-    ...structuredClone(mockSnapshot),
+    ...structuredClone(demoSnapshot),
     activeSessionId: undefined,
-    sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+    sessions: structuredClone(demoSnapshot.sessions).map((session) =>
       session.id === "session-live" ? { ...session, status: "paused" as const } : session,
     ),
   });
@@ -177,14 +177,14 @@ function useInactiveSnapshot() {
 describe("RecoGUI", () => {
   it("shows another interface's running transcript without its pause controls", async () => {
     const external = {
-      ...structuredClone(mockSnapshot.sessions[0]),
+      ...structuredClone(demoSnapshot.sessions[0]),
       id: "cli-session",
       inputKind: "file" as const,
       status: "running" as const,
       title: "CLI transcription",
     };
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
+      ...structuredClone(demoSnapshot),
       activeSessionId: undefined,
       sessions: [external],
     });
@@ -194,8 +194,36 @@ describe("RecoGUI", () => {
     expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
   });
 
+  it("does not claim an external session when its transcript detail is loaded", async () => {
+    const original = demoSnapshot.sessions[0];
+
+    if (!("segments" in original)) throw new Error("Expected a detail fixture");
+    const external = {
+      ...structuredClone(original),
+      id: "cli-detail-session",
+      inputKind: "file" as const,
+      status: "running" as const,
+      title: "CLI detail transcription",
+    };
+    const { segments, segmentsLoaded, ...summary } = external;
+
+    expect(segmentsLoaded).toBe(true);
+
+    bridgeMocks.getSnapshot.mockResolvedValue({
+      ...structuredClone(demoSnapshot),
+      activeSessionId: undefined,
+      sessions: [summary],
+    });
+    bridgeMocks.getSession.mockResolvedValue(external);
+    render(<App />);
+    await waitFor(() => expect(bridgeMocks.getSession).toHaveBeenCalledWith(external.id));
+    await screen.findByText(segments[0].text);
+    expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新規文字起こし/ })).toBeEnabled();
+  });
+
   it("shows the application while the engine is starting", async () => {
-    let resolveSnapshot: (value: typeof mockSnapshot) => void = () => undefined;
+    let resolveSnapshot: (value: typeof demoSnapshot) => void = () => undefined;
 
     bridgeMocks.getSnapshot.mockImplementation(
       () =>
@@ -211,7 +239,7 @@ describe("RecoGUI", () => {
     expect(screen.getByText("初回起動時は依存関係の準備に時間がかかります。")).toBeInTheDocument();
 
     await waitFor(() => expect(bridgeMocks.getSnapshot).toHaveBeenCalled());
-    resolveSnapshot(structuredClone(mockSnapshot));
+    resolveSnapshot(structuredClone(demoSnapshot));
 
     expect(await screen.findByText("ENGINE READY")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "新しい録音" })).toBeInTheDocument();
@@ -302,7 +330,7 @@ describe("RecoGUI", () => {
       const user = userEvent.setup();
       useInactiveSnapshot();
       bridgeMocks.startSession.mockResolvedValue({
-        ...structuredClone(mockSnapshot.sessions[0]),
+        ...structuredClone(demoSnapshot.sessions[0]),
         id: "new-session",
         inputKind,
         rowVersion: "1",
@@ -328,7 +356,7 @@ describe("RecoGUI", () => {
       bridgeMocks.eventHandler?.({
         sequence: "1",
         session: {
-          ...structuredClone(mockSnapshot.sessions[0]),
+          ...structuredClone(demoSnapshot.sessions[0]),
           id: "new-session",
           inputKind,
           rowVersion: "2",
@@ -359,8 +387,8 @@ describe("RecoGUI", () => {
     "explains transcription drain while live recording is %s",
     async (status) => {
       bridgeMocks.getSnapshot.mockResolvedValue({
-        ...structuredClone(mockSnapshot),
-        sessions: [{ ...structuredClone(mockSnapshot.sessions[0]), segments: [], status }],
+        ...structuredClone(demoSnapshot),
+        sessions: [{ ...structuredClone(demoSnapshot.sessions[0]), segments: [], status }],
       });
       await renderLoadedApp();
       expect(
@@ -510,8 +538,8 @@ describe("RecoGUI", () => {
 
   it("shows file transcription progress in the session metadata", async () => {
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
-      sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+      ...structuredClone(demoSnapshot),
+      sessions: structuredClone(demoSnapshot.sessions).map((session) =>
         session.id === "session-live"
           ? { ...session, inputKind: "file" as const, inputName: "lecture.wav" }
           : session,
@@ -560,8 +588,8 @@ describe("RecoGUI", () => {
 
   it("does not show the complete button for an active file session", async () => {
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
-      sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+      ...structuredClone(demoSnapshot),
+      sessions: structuredClone(demoSnapshot.sessions).map((session) =>
         session.id === "session-live"
           ? { ...session, inputKind: "file" as const, inputName: "lecture.wav" }
           : session,
@@ -577,9 +605,9 @@ describe("RecoGUI", () => {
     const user = userEvent.setup();
 
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
+      ...structuredClone(demoSnapshot),
       activeSessionId: "session-live",
-      sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+      sessions: structuredClone(demoSnapshot.sessions).map((session) =>
         session.id === "session-live"
           ? { ...session, inputKind: "file" as const, inputName: "lecture.wav" }
           : session,
@@ -590,6 +618,36 @@ describe("RecoGUI", () => {
 
     await waitFor(() => expect(bridgeMocks.pauseQueue).toHaveBeenCalledOnce());
     expect(bridgeMocks.pauseSession).toHaveBeenCalledWith("session-live");
+  });
+
+  it("owns a queued file announced by the local event stream after the initial snapshot", async () => {
+    const user = userEvent.setup();
+    const snapshot = structuredClone(demoSnapshot);
+
+    snapshot.activeSessionId = undefined;
+    snapshot.sessions = snapshot.sessions.map((session) =>
+      session.id === "session-live"
+        ? { ...session, inputKind: "file" as const, status: "paused" as const }
+        : session,
+    );
+    bridgeMocks.getSnapshot.mockResolvedValue(snapshot);
+    await renderLoadedApp();
+    expect(screen.queryByRole("button", { name: "文字起こしを一時停止" })).not.toBeInTheDocument();
+
+    const session = {
+      ...snapshot.sessions[0],
+      inputKind: "file" as const,
+      rowVersion: "20",
+      status: "running" as const,
+    };
+
+    Reflect.deleteProperty(session, "segments");
+    Reflect.deleteProperty(session, "segmentsLoaded");
+    bridgeMocks.eventHandler?.({ sequence: "1", session, type: "session.upserted" });
+
+    await user.click(await screen.findByRole("button", { name: "文字起こしを一時停止" }));
+    await waitFor(() => expect(bridgeMocks.pauseSession).toHaveBeenCalledWith("session-live"));
+    expect(bridgeMocks.pauseQueue).toHaveBeenCalledOnce();
   });
 
   it("resumes a paused session when no other session is active", async () => {
@@ -605,9 +663,9 @@ describe("RecoGUI", () => {
     const user = userEvent.setup();
 
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
+      ...structuredClone(demoSnapshot),
       activeSessionId: undefined,
-      sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+      sessions: structuredClone(demoSnapshot.sessions).map((session) =>
         session.id === "session-live"
           ? {
               ...session,
@@ -630,9 +688,9 @@ describe("RecoGUI", () => {
 
   it("does not offer resume or retry for a failed live session", async () => {
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
+      ...structuredClone(demoSnapshot),
       activeSessionId: undefined,
-      sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+      sessions: structuredClone(demoSnapshot.sessions).map((session) =>
         session.id === "session-live"
           ? {
               ...session,
@@ -662,7 +720,7 @@ describe("RecoGUI", () => {
     bridgeMocks.eventHandler?.({
       sequence: "1",
       session: {
-        ...structuredClone(mockSnapshot.sessions[0]),
+        ...structuredClone(demoSnapshot.sessions[0]),
         errorCode: "model_unavailable",
         errorMessage: "The session model revision is unavailable",
         rowVersion: "99",
@@ -757,7 +815,7 @@ describe("RecoGUI", () => {
 
     useInactiveSnapshot();
     bridgeMocks.getSession.mockResolvedValue({
-      ...structuredClone(mockSnapshot.sessions[0]),
+      ...structuredClone(demoSnapshot.sessions[0]),
       status: "paused",
     });
     await renderLoadedApp();
@@ -974,6 +1032,119 @@ describe("RecoGUI", () => {
     );
   });
 
+  it("uses backend search membership even when the match is in an unloaded segment", async () => {
+    const user = userEvent.setup();
+    const hit = {
+      ...structuredClone(demoSnapshot.sessions[1]),
+      id: "backend-hit",
+      snippet: "Unrelated first segment",
+      title: "Backend search result",
+    };
+
+    Reflect.deleteProperty(hit, "segments");
+    Reflect.deleteProperty(hit, "segmentsLoaded");
+    bridgeMocks.searchHistory.mockResolvedValue({ items: [hit] });
+    await renderLoadedApp();
+    await user.type(screen.getByRole("searchbox", { name: "履歴を検索" }), "later-body-match");
+    expect(
+      await screen.findByRole("option", { name: /Backend search result/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /プロジェクト定例/ })).not.toBeInTheDocument();
+  });
+
+  it("requests global sorting and preserves longest order across day groups", async () => {
+    const user = userEvent.setup();
+    const items = [
+      { durationMs: 100_000, id: "long-a", startedAt: "2026-07-20T02:00:00Z" },
+      { durationMs: 50_000, id: "long-b", startedAt: "2026-07-19T02:00:00Z" },
+      { durationMs: 10_000, id: "long-c", startedAt: "2026-07-20T01:00:00Z" },
+    ].map((item) => ({ ...structuredClone(demoSnapshot.sessions[1]), ...item, title: item.id }));
+
+    bridgeMocks.listHistory.mockImplementation((input: { sort?: string }) =>
+      Promise.resolve({
+        items: input.sort === "longest" ? items : structuredClone(demoSnapshot.sessions),
+      }),
+    );
+    await renderLoadedApp();
+    await user.click(screen.getByRole("button", { name: "履歴のフィルタと並び替え" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "並べ替え" }), "longest");
+    await screen.findByRole("option", { name: /long-a/ });
+    const ids = Array.from(document.querySelectorAll("[data-session-id]")).map((row) =>
+      row.getAttribute("data-session-id"),
+    );
+
+    expect(ids.filter((id) => id?.startsWith("long-"))).toEqual(["long-a", "long-b", "long-c"]);
+    expect(bridgeMocks.listHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: "longest" }),
+    );
+  });
+
+  it("ignores a previous query's delayed page and keeps the new query cursor", async () => {
+    const user = userEvent.setup();
+    let resolveOldPage: (page: {
+      items: typeof demoSnapshot.sessions;
+      nextCursor?: string;
+    }) => void = () => undefined;
+
+    bridgeMocks.listHistory.mockImplementation((input: { cursor?: string }) => {
+      if (input.cursor)
+        return new Promise((resolve) => {
+          resolveOldPage = resolve;
+        });
+      return Promise.resolve({
+        items: structuredClone(demoSnapshot.sessions),
+        nextCursor: "old-cursor",
+      });
+    });
+    const hit = {
+      ...structuredClone(demoSnapshot.sessions[1]),
+      id: "fresh-hit",
+      title: "Fresh search",
+    };
+    bridgeMocks.searchHistory.mockResolvedValue({ items: [hit], nextCursor: "fresh-cursor" });
+    await renderLoadedApp();
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
+    await user.type(screen.getByRole("searchbox", { name: "履歴を検索" }), "Fresh");
+    expect(screen.queryByRole("button", { name: "さらに読み込む" })).not.toBeInTheDocument();
+    await screen.findByRole("option", { name: /Fresh search/ });
+    resolveOldPage({
+      items: [{ ...hit, id: "stale-hit", title: "Fresh stale result" }],
+      nextCursor: "stale-cursor",
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("option", { name: /Fresh stale result/ })).not.toBeInTheDocument(),
+    );
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
+    expect(bridgeMocks.searchHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "fresh-cursor" }),
+    );
+  });
+
+  it("refreshes the current search instead of using a focus snapshot's default cursor", async () => {
+    bridgeMocks.getSnapshot.mockClear();
+    const user = userEvent.setup();
+    const hit = {
+      ...structuredClone(demoSnapshot.sessions[1]),
+      id: "search-hit",
+      title: "Focus search",
+    };
+
+    bridgeMocks.searchHistory.mockResolvedValue({ items: [hit], nextCursor: "search-cursor" });
+    await renderLoadedApp();
+    await user.type(screen.getByRole("searchbox", { name: "履歴を検索" }), "Focus");
+    await screen.findByRole("option", { name: /Focus search/ });
+    bridgeMocks.getSnapshot.mockResolvedValue({
+      ...structuredClone(demoSnapshot),
+      nextCursor: "default-cursor",
+    });
+    fireEvent.focus(window);
+    await waitFor(() => expect(bridgeMocks.getSnapshot).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
+    expect(bridgeMocks.searchHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "search-cursor" }),
+    );
+  });
+
   it("opens history filters from the toolbar and keeps the selected filter", async () => {
     const user = userEvent.setup();
 
@@ -1009,8 +1180,8 @@ describe("RecoGUI", () => {
 
   it("labels desktop audio distinctly in history", async () => {
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
-      sessions: structuredClone(mockSnapshot.sessions).map((session) =>
+      ...structuredClone(demoSnapshot),
+      sessions: structuredClone(demoSnapshot.sessions).map((session) =>
         session.id === "session-2"
           ? { ...session, inputKind: "systemAudio" as const, inputName: "デスクトップ音声" }
           : session,
@@ -1165,14 +1336,18 @@ describe("RecoGUI", () => {
 
   it("loads the next history page with the backend cursor", async () => {
     bridgeMocks.getSnapshot.mockResolvedValue({
-      ...structuredClone(mockSnapshot),
+      ...structuredClone(demoSnapshot),
+      nextCursor: "cursor-1",
+    });
+    bridgeMocks.listHistory.mockResolvedValueOnce({
+      items: structuredClone(demoSnapshot.sessions),
       nextCursor: "cursor-1",
     });
     bridgeMocks.listHistory.mockResolvedValue({ items: [], nextCursor: undefined });
     const user = userEvent.setup();
 
     await renderLoadedApp();
-    await user.click(screen.getByRole("button", { name: "さらに読み込む" }));
+    await user.click(await screen.findByRole("button", { name: "さらに読み込む" }));
 
     expect(bridgeMocks.listHistory).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: "cursor-1" }),

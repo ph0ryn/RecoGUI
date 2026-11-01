@@ -114,15 +114,19 @@ The development app uses the same Rust ASR engine as a release build. Changes to
 pnpm verify
 pnpm build
 pnpm exec tauri build --target aarch64-apple-darwin
-cargo build --locked --manifest-path src-tauri/Cargo.toml --bin reco-cli
+cargo build --locked -p reco-cli
 ```
 
 `pnpm build` creates a local build without a distribution bundle. See [`package.json`](package.json) for individual checks.
+
+Rust is a Cargo workspace: `crates/reco-core` owns the shared runtime, `apps/cli` is the standalone CLI, and `src-tauri` contains only desktop adapters. `reco-core` and `reco-cli` have no Tauri or native-dialog dependencies. `pnpm verify` checks each independently before validating every workspace package. Cargo artifacts remain under `src-tauri/target` so Tauri packaging and direct Cargo builds share one output directory.
 
 The desktop app links the Rust library as an `rlib`; standalone `staticlib` and `cdylib` artifacts are not generated.
 The ZIP dependency enables only the Deflate backend used by exports and the `time` feature used for ZIP timestamps, avoiding unused codecs and encryption dependencies.
 
 `pnpm verify` tests ASR requests and process cleanup with a local fixture server. Real-model speech and queue tests require llama.cpp and cached GGUF assets; see [GGUF engine validation](docs/validation.md#qwen3-asr-gguf-engine).
+
+[Branch and pull-request CI](.github/workflows/check.yml) runs these checks, builds the macOS app with its standalone CLI, and checks the bundled CLI against an empty temporary home directory. It does not publish a release. [Release CI](.github/workflows/release.yml) remains restricted to version tags.
 
 Release CI omits Rust dependency caching because it runs only on version tags, which cannot reuse each other's caches. It uses `line-tables-only` debug information for dev/test builds, retaining backtrace file/line information, debug assertions, and overflow checks. Local development keeps full debug information. CI builds the app without compiling or bundling an ASR runtime. llama.cpp and model files are external runtime requirements. The GGUF integration was verified with llama.cpp `b11342`.
 

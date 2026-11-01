@@ -13,9 +13,7 @@ impl Event for AppEventEnvelope {
     const NAME: &'static str = "app://event";
 }
 
-pub trait EventSink: Send + Sync + 'static {
-    fn emit(&self, event: AppEvent);
-}
+use reco_core::EventSink;
 
 #[derive(Clone)]
 pub struct TauriEventSink {

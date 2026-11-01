@@ -1,60 +1,34 @@
 [package]
 name = "reco-gui"
 version = "0.1.0"
-description = "Native host for RecoGUI"
+description = "Tauri desktop adapter for RecoGUI"
 authors = ["ph0ryn"]
 edition = "2024"
 default-run = "reco-gui"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "reco_gui_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { workspace = true }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-clipboard-manager = "2.3.2"
-tauri-plugin-single-instance = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-specta = { version = "=2.0.0-rc.25", features = ["derive"] }
-specta-typescript = "=0.0.12"
-tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
-thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
-uuid = { version = "1", features = ["v4", "serde"] }
-rfd = "0.15"
-cpal = "0.18.1"
-rtrb = "0.3.4"
-rubato = "4.0.0"
-rusqlite = { version = "0.40.1", default-features = false, features = ["bundled", "serde_json", "uuid"] }
-sha2 = "0.10.9"
-symphonia = { version = "0.6.0", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "all-meta", "caf", "flac", "isomp4", "mp3", "ogg", "opt-simd-neon", "pcm", "vorbis", "wav"] }
-ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-native", "api-24"] }
-time = { version = "0.3.53", features = ["formatting", "macros"] }
-zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs", "time"] }
-base64 = "0.22"
-hound = "3.5"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json"] }
-tempfile = "3.27.0"
+reco-core = { workspace = true }
+tauri = { workspace = true }
+tauri-plugin-clipboard-manager = { workspace = true }
+tauri-plugin-single-instance = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true }
+specta-typescript = { workspace = true }
+tauri-specta = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+rfd = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6"
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace"] }
-objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat", "block2"] }
-objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation", "std"] }
-objc2-core-audio-types = "0.3.2"
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSArray", "NSDictionary", "NSNotification", "NSOperation", "NSUUID"] }
-
-# macOS 27 rejects stripped proc-macro dylibs (rust-lang/rust#157750).
-[profile.release.build-override]
-strip = false
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }

@@ -21,7 +21,7 @@ jsdomの測定にはブラウザーのlayout・paintは含まれず、実機WebV
 
 ### 確定した発言の追加
 
-[`sessionState.ts`](../src/sessionState.ts)は、発言を追加するたびに既存の全発言をMapへ入れ直し、全件をsortしていた。
+[session state](<../src/features/sessions/state.ts>)は、発言を追加するたびに既存の全発言をMapへ入れ直し、全件をsortしていた。
 単一の発言が既存の末尾より後に届いた場合だけ、配列への追加で処理するようにした。
 重複、順不同、古いrowVersionの扱いは既存の照合経路と回帰テストで確認した。
 
@@ -37,7 +37,7 @@ fixtureの作成と結果検証を計測外に置き、同じ確定イベント�
 
 ### 長い文字起こしの描画
 
-[`App.tsx`](../src/App.tsx)で履歴一覧の導出結果を保持し、本文と各発言をmemo化した。
+[履歴一覧の導出](../src/app/useRecoApplication.ts)で結果を保持し、[本文と各発言](../src/features/sessions/transcript.tsx)をmemo化した。
 キューや進捗などの更新では、変更されていない本文を再描画しない。新しい発言が追加された場合も既存の発言を再描画しない。
 空の本文検索では全発言の小文字化とfilterを省略する。
 
@@ -55,7 +55,7 @@ fixtureの作成と結果検証を計測外に置き、同じ確定イベント�
 
 ### Silero ONNXのCPU使用
 
-[`silero.rs`](../src-tauri/src/application_core/vad/silero.rs)でintra-op thread数を1にした。
+[`silero.rs`](../crates/reco-core/src/application_core/vad/silero.rs)でintra-op thread数を1にした。
 Silero公式の[OnnxWrapper](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/utils_vad.py)も1 threadを指定している。
 ONNX Runtimeの[thread設定](https://onnxruntime.ai/docs/performance/tune-performance/threading.html)を参考に、実グラフで既定設定との比較を行った。
 
@@ -103,14 +103,14 @@ fingerprintの省略や永続化設定の緩和は、変更検出やcommit-befor
 
 ```sh
 pnpm exec vitest bench --run \
-  src/App.bench.tsx src/sessionState.bench.ts \
+  src/App.bench.tsx src/features/sessions/state.bench.ts \
   --maxWorkers 1 --outputJson /tmp/recogui-frontend-performance.json
 ```
 
 native前処理:
 
 ```sh
-cargo run --manifest-path src-tauri/Cargo.toml --locked \
+cargo run -p reco-core --locked \
   --release --target aarch64-apple-darwin \
   --example runtime-performance -- \
   --vad-frames 8192 --wav /path/to/input.wav

@@ -1,0 +1,17 @@
+[package]
+name = "reco-cli"
+version = "0.1.0"
+description = "Command-line interface for RecoGUI"
+edition = "2024"
+
+[dependencies]
+reco-core = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+hound = { workspace = true }
+rusqlite = { workspace = true }
+tempfile = { workspace = true }
+zip = { workspace = true }

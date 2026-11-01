@@ -86,7 +86,7 @@ overlap30は重複を除くと510秒であり、入力を重ねることで処�
 ## 長い音声と前後の音声
 
 冒頭180秒を60秒・90秒・180秒の入力でも比較した。
-RecoGUIの[engine](../src-tauri/src/application_core/worker/engine.rs)の30秒分割を通さず、同じllama-serverへ直接渡す実験である。
+RecoGUIの[engine](../crates/reco-core/src/application_core/worker/engine.rs)の30秒分割を通さず、同じllama-serverへ直接渡す実験である。
 60秒と90秒では、それぞれ3件・2件、180秒では1件のリクエストになった。
 
 | 入力長 | 冒頭180秒の合計処理時間 | 観測した出力 |
@@ -111,7 +111,7 @@ RecoGUIの[engine](../src-tauri/src/application_core/worker/engine.rs)の30秒�
 ただし、先頭が「政治」から「主義」に変わり、地名にも不自然な出力が残った。
 
 前後を含む入力は対象領域の外の本文も返す。
-現在の[llama-server経路](../src-tauri/src/application_core/worker/llama_server.rs)は文字ごとの音声時刻を返さないため、
+現在の[llama-server経路](../crates/reco-core/src/application_core/worker/llama_server.rs)は文字ごとの音声時刻を返さないため、
 追加した前後の本文を対象区間だけへ正確に切り戻す処理は検証していない。
 これらの出力を保存区間へそのまま差し替える方式は、重複や時刻の不整合を起こすので採用しない。
 
@@ -122,8 +122,8 @@ RecoGUIの[engine](../src-tauri/src/application_core/worker/engine.rs)の30秒�
 これは公式のTransformers/vLLM経路の設定であり、GGUF経路の対応上限を保証するものではない。
 今回のApple M4とb11342では、少なくとも180秒の直接入力が完了した。
 
-本体は[worker request](../src-tauri/src/application_core/worker/types.rs)と
-[保存用domain](../src-tauri/src/application_core/domain.rs)に960,000 samples、つまり60秒の上限がある。
+本体は[worker request](../crates/reco-core/src/application_core/worker/types.rs)と
+[保存用domain](../crates/reco-core/src/application_core/domain.rs)に960,000 samples、つまり60秒の上限がある。
 180秒の実験結果は、定数を1箇所変えるだけで本体へ適用できる変更ではない。
 長い区間にすると、保存される区間と字幕の時刻も粗くなる。
 
@@ -167,11 +167,11 @@ jobとの一意対応、sample範囲、空context、日本語指定、`eos`、tr
 録音中の表示待ち時間への影響があるため、今回の適用先はファイルである。
 180秒の再認識や語彙ヒントの生成は追加していない。
 
-[AsrSegmenter](../src-tauri/src/application_core/vad/asr_segmenter.rs)はSileroが確定した発話を順番にまとめる。
+[AsrSegmenter](../crates/reco-core/src/application_core/vad/asr_segmenter.rs)はSileroが確定した発話を順番にまとめる。
 最初の開始から次の終了までが30秒以内なら、間の無音も含めて元の連続PCMを取り出す。
 30秒を超える次の発話は別の入力にする。長い連続発話も30秒以内で分割する。
 VADの確率は再推論せず、元のframeごとの実測値を使って、統合後の診断値をsample数で加重集計する。
-ASRへの入力上限は[engine](../src-tauri/src/application_core/worker/engine.rs)と共通の定数を使う。
+ASRへの入力上限は[engine](../crates/reco-core/src/application_core/worker/engine.rs)と共通の定数を使う。
 
 30秒直前に終了した発話は、800 msの無音確認が30秒を過ぎてから完了する場合がある。
 この場合は開いている発話の確定を待ち、30秒以内の入力として統合する。
@@ -226,7 +226,7 @@ Rustの全70テスト、fmt、clippy、binding検証、fixtureのformat、Markdo
 省略時のnative VAD比較は従来どおりである。
 
 ```sh
-cargo run --manifest-path src-tauri/Cargo.toml --locked --example vad-comparison -- \
+cargo run -p reco-core --locked --example vad-comparison -- \
   INPUT REPORT PROBABILITIES_JSON 800 30000 60000 asr
 ```
 
