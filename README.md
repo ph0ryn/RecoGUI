@@ -126,6 +126,8 @@ The ZIP dependency enables only the Deflate backend used by exports and the `tim
 
 `pnpm verify` tests ASR requests and process cleanup with a local fixture server. Real-model speech and queue tests require llama.cpp and cached GGUF assets; see [GGUF engine validation](docs/validation.md#qwen3-asr-gguf-engine).
 
+[Branch and pull-request CI](.github/workflows/check.yml) runs these checks, builds the macOS app with its standalone CLI, and checks the bundled CLI against an empty temporary home directory. It does not publish a release. [Release CI](.github/workflows/release.yml) remains restricted to version tags.
+
 Release CI omits Rust dependency caching because it runs only on version tags, which cannot reuse each other's caches. It uses `line-tables-only` debug information for dev/test builds, retaining backtrace file/line information, debug assertions, and overflow checks. Local development keeps full debug information. CI builds the app without compiling or bundling an ASR runtime. llama.cpp and model files are external runtime requirements. The GGUF integration was verified with llama.cpp `b11342`.
 
 ## Project Documentation
