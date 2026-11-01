@@ -3,7 +3,6 @@ use std::{
     fs,
     future::Future,
     io::Read,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread,
@@ -22,7 +21,6 @@ struct Fixture {
     _directory: TempDir,
     home: PathBuf,
     cache: PathBuf,
-    server: PathBuf,
     log: PathBuf,
 }
 
@@ -45,26 +43,11 @@ impl Fixture {
                 ("clip.audio.projector_type", "qwen3a"),
             ],
         );
-        let log = directory.path().join("llama-server.jsonl");
-        let server = directory.path().join("llama-server.sh");
-        let fixture_server = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/native/llamaServer.mjs")
-            .canonicalize()
-            .unwrap();
-        fs::write(
-            &server,
-            format!(
-                "#!/bin/sh\nexec node {} \"$@\"\n",
-                shell_quote(&fixture_server)
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).unwrap();
+        let log = directory.path().join("asr-runtime.jsonl");
         Self {
             _directory: directory,
             home,
             cache,
-            server,
             log,
         }
     }
@@ -97,11 +80,15 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&Path]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_reco-cli"));
-        command.args(args).env("HOME", &self.home);
+        // Re-exec the integration test to install the deterministic native boundary.
+        // The application binary itself never reads fixture-selection variables.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "cli_fixture_entry", "--nocapture"])
+            .env("RECOGUI_CLI_ARGS", serde_json::to_string(args).unwrap())
+            .env("HOME", &self.home);
         command
             .env("HF_HUB_CACHE", &self.cache)
-            .env("RECOGUI_LLAMA_SERVER", &self.server)
             .env("RECOGUI_FIXTURE_LOG", &self.log)
             .env_remove("RECOGUI_FIXTURE_SCENARIO")
             .env_remove("RECOGUI_FIXTURE_RELEASE")
@@ -138,7 +125,18 @@ impl Fixture {
         let started = Instant::now();
         loop {
             match child.try_wait().unwrap() {
-                Some(_) => return child.wait_with_output().unwrap(),
+                Some(_) => {
+                    let mut output = child.wait_with_output().unwrap();
+                    let marker = b"RECOGUI_CLI_BEGIN\n";
+                    let offset = output
+                        .stdout
+                        .windows(marker.len())
+                        .position(|bytes| bytes == marker)
+                        .expect("fixture child must mark CLI output")
+                        + marker.len();
+                    output.stdout = output.stdout[offset..].to_vec();
+                    return output;
+                }
                 None if started.elapsed() >= CLI_TIMEOUT => {
                     let _ = child.kill();
                     let output = child.wait_with_output().unwrap();
@@ -162,7 +160,7 @@ impl Fixture {
             thread::sleep(Duration::from_millis(20));
         }
         panic!(
-            "fixture server did not start {expected} times within {CLI_TIMEOUT:?}: {}",
+            "fixture runtime did not start {expected} times within {CLI_TIMEOUT:?}: {}",
             fs::read_to_string(&self.log).unwrap_or_default()
         );
     }
@@ -174,13 +172,17 @@ fn cli_help_contract_is_exposed() {
     assert!(reco_cli::HELP.contains("export SESSION_ID"));
     assert!(reco_cli::HELP.contains("history"));
     let fixture = Fixture::new();
-    let output = fixture.run(&[Path::new("--help")]);
+    let output = Command::new(env!("CARGO_BIN_EXE_reco-cli"))
+        .arg("--help")
+        .env("HOME", &fixture.home)
+        .output()
+        .unwrap();
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap(), reco_cli::HELP);
 }
 
 #[test]
-fn transcribe_persists_history_exports_json_and_reaps_server() {
+fn transcribe_persists_history_exports_json_and_releases_runtime() {
     let fixture = Fixture::new();
     let audio = fixture.audio("input.wav");
     let inline_export = fixture._directory.path().join("inline.json");
@@ -224,7 +226,7 @@ fn transcribe_persists_history_exports_json_and_reaps_server() {
             .iter()
             .any(|session| session["id"] == ids[0])
     );
-    assert!(assert_fixture_servers_stopped(&fixture.log) >= 1);
+    assert!(assert_fixture_runtimes_stopped(&fixture.log) >= 1);
 }
 
 #[test]
@@ -296,7 +298,7 @@ fn cli_history_and_transcribe_can_run_concurrently() {
             .unwrap_or_else(|| panic!("completed session {id} is missing from history"));
         assert_eq!(session["status"], "completed");
     }
-    assert!(assert_fixture_servers_stopped(&fixture.log) >= 2);
+    assert!(assert_fixture_runtimes_stopped(&fixture.log) >= 2);
 }
 
 #[test]
@@ -342,7 +344,7 @@ fn cli_transcribe_leaves_an_existing_gui_queue_untouched() {
     assert_eq!(after.items.len(), 1);
     assert_eq!(after.items[0].item_id, "gui-pending");
     assert_eq!(after.items[0].state, QueueItemState::Pending);
-    assert_fixture_servers_stopped(&fixture.log);
+    assert_fixture_runtimes_stopped(&fixture.log);
 }
 
 #[test]
@@ -438,7 +440,7 @@ fn cli_handles_multiple_inputs_saved_models_formats_and_zip_exports() {
         exported_ids.insert(session["sessionId"].as_str().unwrap().to_owned());
     }
     assert_eq!(exported_ids, ids.iter().cloned().collect());
-    assert!(assert_fixture_servers_stopped(&fixture.log) >= 3);
+    assert!(assert_fixture_runtimes_stopped(&fixture.log) >= 3);
 }
 
 #[test]
@@ -464,7 +466,7 @@ fn ctrl_c_stops_gated_cli_and_persists_terminal_session() {
     );
     let output = fixture.wait(child);
     assert!(!output.status.success());
-    assert!(assert_fixture_servers_stopped(&fixture.log) >= 1);
+    assert!(assert_fixture_runtimes_stopped(&fixture.log) >= 1);
 
     let persisted = block_on(async {
         let store = Store::open(fixture.database()).unwrap();
@@ -566,7 +568,7 @@ fn cli_rejects_invalid_options() {
 }
 
 #[test]
-fn corrupt_audio_fails_and_never_leaves_fixture_server_running() {
+fn corrupt_audio_fails_without_starting_native_runtime() {
     let fixture = Fixture::new();
     let audio = fixture.corrupt_audio("broken.wav");
     let output = fixture.run(&[
@@ -576,7 +578,7 @@ fn corrupt_audio_fails_and_never_leaves_fixture_server_running() {
         Path::new("model.gguf"),
     ]);
     assert!(!output.status.success());
-    assert_fixture_servers_stopped(&fixture.log);
+    assert_fixture_runtimes_stopped(&fixture.log);
 }
 
 fn write_gguf(path: &Path, metadata: &[(&str, &str)]) {
@@ -600,11 +602,8 @@ fn write_gguf(path: &Path, metadata: &[(&str, &str)]) {
     bytes.extend(1_u64.to_le_bytes());
     bytes.extend((tag.len() as u64).to_le_bytes());
     bytes.extend(tag.as_bytes());
+    bytes.resize(bytes.len().next_multiple_of(32), 0);
     fs::write(path, bytes).unwrap();
-}
-
-fn shell_quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -641,10 +640,25 @@ fn fixture_start_count(log: &Path) -> usize {
         .count()
 }
 
-fn assert_fixture_servers_stopped(log: &Path) -> usize {
+fn assert_fixture_runtimes_stopped(log: &Path) -> usize {
     let Ok(contents) = fs::read_to_string(log) else {
         return 0;
     };
+    let entries: Vec<serde_json::Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry["event"] == "start")
+            .count(),
+        entries
+            .iter()
+            .filter(|entry| entry["event"] == "unload")
+            .count(),
+        "every native model must be released before CLI exit"
+    );
     let mut starts = 0;
     for line in contents.lines() {
         let entry: serde_json::Value = serde_json::from_str(line).unwrap();
@@ -658,8 +672,59 @@ fn assert_fixture_servers_stopped(log: &Path) -> usize {
             .unwrap();
         assert!(
             !status.success(),
-            "fixture server pid {pid} is still running"
+            "fixture runtime pid {pid} is still running"
         );
     }
     starts
+}
+
+#[test]
+fn cli_fixture_entry() {
+    use reco_core::application_core::worker::test_runtime::{TestRuntimeConfig, install};
+    use std::io::Write;
+    let Some(arguments) = std::env::var_os("RECOGUI_CLI_ARGS") else {
+        return;
+    };
+    install(TestRuntimeConfig {
+        log: std::env::var_os("RECOGUI_FIXTURE_LOG").unwrap().into(),
+        scenario: std::env::var("RECOGUI_FIXTURE_SCENARIO").unwrap_or_else(|_| "normal".into()),
+        release: std::env::var_os("RECOGUI_FIXTURE_RELEASE").map(PathBuf::from),
+    });
+    println!("RECOGUI_CLI_BEGIN");
+    std::io::stdout().flush().unwrap();
+    let args: Vec<PathBuf> = serde_json::from_str(&arguments.to_string_lossy()).unwrap();
+    let result = reco_cli::run(args.into_iter().map(PathBuf::into_os_string).collect());
+    if let Err(error) = result {
+        eprintln!("reco-cli: {error}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
+#[test]
+fn shipped_cli_reports_invalid_native_weights_without_external_server() {
+    let fixture = Fixture::new();
+    let audio = fixture.audio("invalid-weights.wav");
+    let output = Command::new(env!("CARGO_BIN_EXE_reco-cli"))
+        .args([
+            Path::new("transcribe"),
+            &audio,
+            Path::new("--model"),
+            Path::new("model.gguf"),
+        ])
+        .env("HOME", &fixture.home)
+        .env("HF_HUB_CACHE", &fixture.cache)
+        .env("RECOGUI_LLAMA_SERVER", "/nonexistent/must-not-run")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("GGUF"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !fixture.log.exists(),
+        "shipped CLI must not install the test backend"
+    );
 }

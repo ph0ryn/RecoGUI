@@ -89,7 +89,7 @@ FireRed公式の97.57% F1も[別の非ストリーミング評価](https://githu
 
 現行の[segmenter](../crates/reco-core/src/application_core/vad/segmenter.rs)は800 msの無音で区間を確定する。
 [ASR engine](../crates/reco-core/src/application_core/worker/engine.rs)は30秒を超えた区間をさらに30秒ごとに分け、
-[llama-server prompt](../crates/reco-core/src/application_core/worker/llama_server.rs)は空のsystem messageで、前区間の本文を渡さない。
+[llama-server prompt](https://github.com/ph0ryn/RecoGUI/blob/34f461c/crates/reco-core/src/application_core/worker/llama_server.rs)は空のsystem messageで、前区間の本文を渡さない。
 
 冒頭180秒を同じQwenモデルで比較した。
 日本語指定と分割を分けて試し、次の差を確認した。

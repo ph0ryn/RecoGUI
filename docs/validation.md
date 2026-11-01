@@ -72,16 +72,28 @@ script は単独 package の `reco-cli` を build し、生成した app の `Co
 ## Qwen3-ASR GGUF engine
 
 - HF cache の GGUF を filename ごとに列挙し、同じ repository/revision の複数量子化を区別して選択・保存できることを確認する。
-- model と mmproj の欠損・曖昧な組合せ、llama-server 未導入、起動中の終了、HTTP error、壊れた応答が明示エラーになることを確認する。
-- Node.js の HTTP fixture で、起動引数、API key、音声対応と marker の取得、16 kHz mono WAV のサンプル、generation 設定、token limit retry、言語未検出の本文保持を検証する。
-- `loadingGated` fixture と `RECOGUI_FIXTURE_RELEASE` でモデル準備を保留し、`live_audio_precedes_model_readiness_and_drains_after_early_stop` と `live_empty_stop_pause_and_source_failure_cancel_model_loading` を `--ignored --test-threads=1` で実行する。録音開始の先行通知、待機中の音声と順序の保持、停止後の drain、発言なしの Stop/Pause と入力失敗時のロード中断・子プロセス回収を確認する。
+- model と mmproj の欠損・曖昧な組合せ、壊れた GGUF weights、音声非対応 projector、context 超過が明示エラーになることを確認する。
+- 通常 gate は実際の組み込み runtime で不正 weights の拒否とロード失敗後の再利用を確認する。外部サーバーのパスが無効でも native loader に到達することを確認する。
+- CLI の成功、履歴、Export、並行実行、Ctrl+C は test-support feature の native 境界をテスト実行ファイルだけが明示的に install して検証する。配布 CLI に環境変数で偽エンジンを選ぶ経路は設けない。各ロードと解放が釣り合うことを確認する。CLI の通常入力 fixture は無音なので、これを実モデルの音声認識検証とは扱わない。
+- `live_empty_stop_pause_and_source_failure_cancel_model_loading` は通常 gate で、モデル準備前の Stop/Pause と source failure が readiness を解放せずに完了し、native 境界の解放を待つことを確認する。
+- 発話 PCM の grouping、pause/resume、録音先行と drain は下記の追加テストを使う。各テストは一時 HF metadata cache と native 境界を専用子プロセスに用意し、実モデルや HTTP fixture は使わない。`RECOGUI_TEST_AUDIO` だけ外部入力として指定する。
+
+  ```sh
+  # 30 秒未満、独立した発話が 3 つ以上ある WAV
+  RECOGUI_TEST_AUDIO=/path/to/short.wav cargo test --locked -p reco-core queued_short_utterances -- --ignored --nocapture
+  RECOGUI_TEST_AUDIO=/path/to/short.wav cargo test --locked -p reco-core live_audio_precedes -- --ignored --nocapture
+  # 120 秒超の発話 WAV
+  RECOGUI_TEST_AUDIO=/path/to/long.wav cargo test --locked -p reco-core grouped_file_pause -- --ignored --nocapture
+  ```
+
+  ASR に渡す全サンプル、gap、segment 順序、resume 後の範囲非重複と保存済み本文を確認する。実音声認識の品質は次の実モデルテストで別途確認する。
 - 連続 queue の model lease 再利用、Pause/完了/停止後の unload、古い run の結果破棄を確認する。
 - 選択 filename が session config の保存と読み取りで変わらず、旧 MLX session に対して Resume が明示エラーになることを確認する。
 
-外部 llama-server、手元の GGUF cache revision と「テスト」を含む 4〜6 秒の日本語 16 kHz mono PCM16 WAV を使う結合確認は、次の環境変数で実行する。
+手元の GGUF/mmproj cache revision と「テスト」を含む 4〜6 秒の日本語 16 kHz mono PCM16 WAV を使う結合確認は、次の環境変数で実行する。
 
 ```sh
-RECOGUI_LLAMA_SERVER=/path/to/llama-server \
+RECOGUI_LLAMA_SERVER=/nonexistent/must-not-run \
 HF_HUB_CACHE=/path/to/huggingface/hub \
 RECOGUI_TEST_MODEL_REPO=ggml-org/Qwen3-ASR-0.6B-GGUF \
 RECOGUI_TEST_MODEL_REVISION=<revision> \
@@ -91,7 +103,7 @@ cargo test -p reco-core --test native_asr -- --ignored --nocapture --test-thread
 ```
 
 日本語指定、自動判定、repetition penalty 指定と 30 秒超の音声を処理し、本文・検出言語・生成診断を検証する。
-unload、reload、shutdown、engine 破棄後に子プロセスが残らないことも確認する。
+unload、reload、処理待ち推論の shutdown と engine 破棄を確認する。ASR 用の子プロセスは起動しない。
 同じ環境変数で `cargo test -p reco-core queued_file_reaches_persisted_transcript_with_native_asr -- --ignored --nocapture`
 を実行すると、一時 DB と実ファイルを使い、queue から履歴の確定 segment まで確認できる。
 
@@ -136,9 +148,9 @@ cargo run -p reco-core --locked --release \
 ## Release / 実機確認
 
 1. `pnpm exec tauri build --target aarch64-apple-darwin` で `.app` を生成し、Finder 起動、macOS 15.0 以降、Apple Silicon で確認する。
-2. bundle に ONNX asset が含まれ、MLX/llama.cpp の library・実行ファイルやモデルが同梱されていないことを確認する。
+2. bundle に ONNX asset が含まれ、MLX、外部 ASR 実行ファイルやモデルが同梱されていないことを確認する。
 3. `otool -L` で非 system の ONNX runtime dylib が無いこと、Rust resource の SHA-256 が期待値と一致することを確認する。
-4. 外部 llama-server を起動して model load/inference が進み、ready/error が通知されること、終了時に子プロセスを回収することを確認する。
+4. 組み込み Metal engine で model load/inference が進み、ready/error が通知されること、終了時に native thread とモデルを解放することを確認する。
 5. 実機で file、microphone、Mac 全体の desktop audio、permission 拒否、device 切断、output device 変更、ASR engine failure、sleep、quit、全 Export 形式を確認する。
 6. 既存 DB の integrity、session/segment 数、paused context をコピー同士で比較する。本体 DB には migration を適用しない。
 
@@ -146,6 +158,6 @@ cargo run -p reco-core --locked --release \
 
 旧 engine/repository/sidecar/host PCM broker、汎用 command dispatcher、動的 payload、旧 archive 名、旧 capture event、旧 CLI audio FD、
 MLX dependency、interpreter、旧 wire protocol が、実装・bundle metadata に残っていないことを検索で確認する。
-ASR の外部プロセスは RecoGUI が所有する llama-server に限定し、終了後に残らないことを確認する。互換性テストの旧 MLX データは保持する。
+ASR の外部プロセスや推論用の待受 HTTP server が存在しないことを確認する。互換性テストの旧 MLX データは保持する。
 
 最後に `git status --short --branch` を実行し、作業ツリーを clean にする。merge、push、PR、公開は別途承認を得るまで行わない。

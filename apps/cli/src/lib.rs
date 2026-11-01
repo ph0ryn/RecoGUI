@@ -25,7 +25,7 @@ Usage:
 Formats: txt, timestampedTxt, markdown, json, srt, vtt
 Multiple sessions are exported as a ZIP archive.
 Transcriptions use the GUI's history and selected model. Session IDs go to stdout.
-The GUI and CLI can run concurrently. llama-server stops when processing finishes.
+The GUI and CLI can run concurrently. The embedded ASR engine stops when processing finishes.
 ";
 
 struct Export {

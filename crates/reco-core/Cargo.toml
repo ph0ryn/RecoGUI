@@ -4,6 +4,10 @@ version = "0.1.0"
 description = "Tauri-independent transcription application core"
 edition = "2024"
 
+[features]
+# Explicitly installed deterministic backend for downstream integration tests.
+test-support = []
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -20,9 +24,8 @@ symphonia = { workspace = true }
 ort = { workspace = true }
 time = { workspace = true }
 zip = { workspace = true }
-base64 = { workspace = true }
-hound = { workspace = true }
-reqwest = { workspace = true }
+llama-cpp-2 = { workspace = true }
+self_cell = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -33,3 +36,6 @@ objc2-core-audio = { workspace = true }
 objc2-core-audio-types = { workspace = true }
 objc2-core-foundation = { workspace = true }
 objc2-foundation = { workspace = true }
+
+[dev-dependencies]
+hound = { workspace = true }

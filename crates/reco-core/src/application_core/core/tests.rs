@@ -379,16 +379,27 @@ async fn old_mlx_history_remains_readable_and_resume_fails_before_audio_capture(
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "requires a cached GGUF, the HTTP server fixture, and a speech WAV shorter than 30 seconds"]
+#[ignore = "requires RECOGUI_TEST_AUDIO: a speech WAV shorter than 30 seconds"]
 async fn queued_short_utterances_reach_one_contiguous_asr_request_and_saved_segment() {
+    if super::super::worker::test_runtime::isolate(
+        "application_core::core::tests::queued_short_utterances_reach_one_contiguous_asr_request_and_saved_segment",
+    ) {
+        return;
+    }
     use crate::application_core::{
         media::NormalizedFileDecoder,
         vad::{SileroOnnx, VadConfig, VadSegmenter},
     };
-    use base64::Engine;
 
     let audio_path = PathBuf::from(std::env::var("RECOGUI_TEST_AUDIO").unwrap());
     let log_path = PathBuf::from(std::env::var("RECOGUI_FIXTURE_LOG").unwrap());
+    super::super::worker::test_runtime::install(
+        super::super::worker::test_runtime::TestRuntimeConfig {
+            log: log_path.clone(),
+            scenario: std::env::var("RECOGUI_FIXTURE_SCENARIO").unwrap_or_else(|_| "normal".into()),
+            release: std::env::var_os("RECOGUI_FIXTURE_RELEASE").map(PathBuf::from),
+        },
+    );
     let vad_asset =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx");
     let mut decoder = NormalizedFileDecoder::open(&audio_path, None, 0).unwrap();
@@ -485,18 +496,9 @@ async fn queued_short_utterances_reach_one_contiguous_asr_request_and_saved_segm
     assert_eq!(
         requests.len(),
         1,
-        "short utterances must share one HTTP request"
+        "short utterances must share one native inference request"
     );
-    let encoded = requests[0]["value"]["prompt"]["multimodal_data"][0]
-        .as_str()
-        .unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .unwrap();
-    let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).unwrap();
-    assert_eq!(wav.spec().sample_rate, 16_000);
-    assert_eq!(wav.spec().channels, 1);
-    let actual: Vec<f32> = wav.samples::<f32>().map(Result::unwrap).collect();
+    let actual: Vec<f32> = serde_json::from_value(requests[0]["samples"].clone()).unwrap();
     assert_eq!(
         actual,
         pcm[start as usize..end as usize],
@@ -505,13 +507,24 @@ async fn queued_short_utterances_reach_one_contiguous_asr_request_and_saved_segm
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "requires a cached GGUF, gated HTTP fixture, and a speech WAV longer than 120 seconds"]
+#[ignore = "requires RECOGUI_TEST_AUDIO: a speech WAV longer than 120 seconds"]
 async fn grouped_file_pause_drains_and_resume_does_not_repeat_saved_audio() {
+    if super::super::worker::test_runtime::isolate(
+        "application_core::core::tests::grouped_file_pause_drains_and_resume_does_not_repeat_saved_audio",
+    ) {
+        return;
+    }
     use crate::application_core::media::NormalizedFileDecoder;
-    use base64::Engine;
 
     let audio_path = PathBuf::from(std::env::var("RECOGUI_TEST_AUDIO").unwrap());
     let log_path = PathBuf::from(std::env::var("RECOGUI_FIXTURE_LOG").unwrap());
+    super::super::worker::test_runtime::install(
+        super::super::worker::test_runtime::TestRuntimeConfig {
+            log: log_path.clone(),
+            scenario: std::env::var("RECOGUI_FIXTURE_SCENARIO").unwrap_or_else(|_| "normal".into()),
+            release: std::env::var_os("RECOGUI_FIXTURE_RELEASE").map(PathBuf::from),
+        },
+    );
     let release = PathBuf::from(std::env::var("RECOGUI_FIXTURE_RELEASE").unwrap());
     assert!(
         !release.exists(),
@@ -656,14 +669,7 @@ async fn grouped_file_pause_drains_and_resume_does_not_repeat_saved_audio() {
         .collect();
     assert_eq!(requests.len(), completed.segments.len());
     for (request, segment) in requests.iter().zip(completed.segments) {
-        let encoded = request["value"]["prompt"]["multimodal_data"][0]
-            .as_str()
-            .unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .unwrap();
-        let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).unwrap();
-        let actual: Vec<f32> = wav.samples::<f32>().map(Result::unwrap).collect();
+        let actual: Vec<f32> = serde_json::from_value(request["samples"].clone()).unwrap();
         let start = (segment.start_ms * 16.0).round() as usize;
         let end = (segment.end_ms * 16.0).round() as usize;
         assert!(actual.len() <= 30 * 16_000);

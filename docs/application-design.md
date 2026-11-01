@@ -18,7 +18,7 @@ flowchart LR
   Media["Native media pipeline"]
   VAD["Silero VAD (ORT static)"]
   ASR["Rust ASR adapter"]
-  Server["External llama-server / GGUF"]
+  Server["Embedded llama.cpp / Metal / GGUF"]
   Cache["Hugging Face cache"]
   Export["Rust export pipeline"]
 
@@ -29,7 +29,7 @@ flowchart LR
   Core --> Media
   Media --> VAD
   Core --> ASR
-  ASR -->|"loopback HTTP"| Server
+  ASR -->|"16 kHz PCM / MTMD"| Server
   ASR --> Cache
   Server --> Cache
   Core --> Export
@@ -51,7 +51,7 @@ close/sleep を直列化する。decode、resample、VAD、ASR、Export など�
 | Rust `ApplicationCore` | session/queue lifecycle、状態 CAS、model lease、pipeline、shutdown、sleep、Export orchestration |
 | Rust SQLite store | schema v5 の検証、専用 writer、read snapshot、履歴/検索/queue/model 設定、segment transaction |
 | Rust media pipeline | native file decode、microphone/systemAudio capture、normalizer、fingerprint、VAD、bounded ASR queue |
-| Rust Qwen3-ASR engine | HF cache/revision/GGUF filename 解決、llama-server の所有と終了、単一 speech segment の transcription |
+| Rust Qwen3-ASR engine | HF cache/revision/GGUF filename 解決、native model/context の所有と解放、単一 speech segment の transcription |
 | Hugging Face cache | 既存 model snapshot/revision の保存場所 |
 
 ASR engine は DB、queue、path、VAD asset、Export、Tauri、UI event を認識しない。Rust の actor が model lease と inference を
@@ -127,16 +127,17 @@ padding、60 秒上限、flush を Rust へ移植し、既存 fixture と確率�
 
 ## ASR engine
 
-Rust の専用 thread が外部 `llama-server` を所有し、Hugging Face cache の repository/revision/GGUF filename と同じ snapshot の mmproj を厳密に解決する。
+Rust の専用 thread が組み込み llama.cpp の model/context と MTMD projector を所有し、Hugging Face cache の repository/revision/GGUF filename と同じ snapshot の mmproj を厳密に解決する。
 GGUF の string metadata と ASR tag を読み、decoder は `general.architecture=qwen3vl`、projector は `clip.audio.projector_type=qwen3a` として識別する。
 同名の mmproj を優先し、同名がなければ一つだけ存在する projector を使用する。欠損・曖昧な組合せはエラーとする。
 
-サーバーは loopback の空き port と起動ごとの API key で起動する。`/health` の ready を最大 180 秒待ち、子プロセスが途中終了した場合は stderr と終了状態を返す。
-`/props` で音声対応と media marker を取得し、メモリ内 WAV を base64 にして `/completion` へ送る。HTTP proxy と redirect は無効にし、リクエストの上限を 300 秒にする。
+`llama-cpp-2 = 0.1.160` を Metal/MTMD 有効で静的リンクする。16 kHz mono `f32` PCM を MTMD へ直接渡し、projector の音声対応と sample rate を検証する。
+model とそれを参照する context は `self_cell` で所有し、projector を先に解放する。context は 8,192 positions、batch は 512 とし、各推論前に KV cache を消す。
 Qwen の ChatML prompt と language prefill を使い、temperature、repetition penalty、token budget、上限時の一回 retry を維持する。
 応答から本文、検出言語、token count、stop reason を取り出し、言語タグが欠けても本文を保持して `Unknown` を返す。
 
-unload/shutdown では子プロセスを終了し、`wait` で回収する。engine 破棄は起動待ちや推論中のプロセスも終了させる。
+unload は所有 thread 上でモデルを解放する。shutdown は共有 atomic flag でロードと推論を協調中断し、thread の join を待つ。
+engine 破棄も flag を立てるが await できないため、pipeline の終了経路は明示的な shutdown を待つ。実行中の Metal 呼び出しや projector のロードが戻るまでは待機する。
 同じ queue の model lease は再利用する。旧 MLX session に GGUF filename を補完せず、履歴の表示・Export を維持したまま Resume を拒否する。
 
 ## Lifecycle sequence

@@ -88,11 +88,12 @@ fallback は行わない。
   同名の `mmproj-<GGUF filename>` を優先し、それがなければ snapshot 内に一つだけ存在する Qwen3 audio projector を使用する。欠損・曖昧な組合せはエラーとする。
 - `ModelState` は `checking`、`unselected`、`unavailable`、`ready`、`error` を区別する。model 選択は load を行わず、
   active session または queue 実行中は変更を拒否する。
-- 外部にインストール済みの `llama-server` を必須とする。Rust は選択したモデルと mmproj を渡して子プロセスを起動し、localhost の HTTP API を通じて文字起こしする。
-  音声はメモリ内で 16 kHz mono WAV に変換し、元音声のファイルを作らない。サーバーは loopback のみで待ち受け、起動ごとに生成する API key を使う。
-- 連続 queue 中は同じ model lease と子プロセスを再利用し、Pause、完了、停止、shutdown、engine 破棄後は終了して回収する。
-  起動、推論、終了の失敗は明示エラーとし、MLX や別エンジンへの fallback は行わない。
-- app bundle に llama.cpp、MLX、モデルを同梱しない。Rust の ASR adapter だけをビルドする。
+- Rust は pinned `llama-cpp-2 = 0.1.160` の Metal/MTMD 組み込み推論で、選択したモデルと mmproj をロードする。
+  16 kHz mono PCM を直接渡し、推論用の HTTP サーバーや音声ファイルを作らない。外部 llama.cpp の導入は不要とする。
+- 連続 queue 中は同じ model lease と native context を再利用し、Pause、完了、停止、shutdown、engine 破棄後は終了して回収する。
+  ロード、推論、終了の失敗は明示エラーとし、MLX や別エンジンへの fallback は行わない。
+- llama.cpp は Cargo 経由でコンパイルして静的リンクする。app bundle に外部 ASR 実行ファイル、MLX、モデルを同梱しない。
+  終了時は native thread の完了とモデル解放を待つ。実行中の Metal 呼び出しや projector のロードは強制中断しない。
 - GGUF filename は選択設定と新規 session の `config_json.model_file_name` に保存する。既存 schema v5 の履歴と Export は維持し、
   GGUF filename を持たない旧 MLX session の Resume は明示エラーとする。
 

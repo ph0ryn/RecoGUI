@@ -111,7 +111,7 @@ RecoGUIの[engine](../crates/reco-core/src/application_core/worker/engine.rs)の
 ただし、先頭が「政治」から「主義」に変わり、地名にも不自然な出力が残った。
 
 前後を含む入力は対象領域の外の本文も返す。
-現在の[llama-server経路](../crates/reco-core/src/application_core/worker/llama_server.rs)は文字ごとの音声時刻を返さないため、
+現在の[llama-server経路](https://github.com/ph0ryn/RecoGUI/blob/34f461c/crates/reco-core/src/application_core/worker/llama_server.rs)は文字ごとの音声時刻を返さないため、
 追加した前後の本文を対象区間だけへ正確に切り戻す処理は検証していない。
 これらの出力を保存区間へそのまま差し替える方式は、重複や時刻の不整合を起こすので採用しない。
 

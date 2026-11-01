@@ -21,7 +21,6 @@ Audio and transcripts stay local. Microphone and desktop audio are processed in 
 ## Requirements
 
 - An Apple Silicon Mac running macOS 15.0 or later
-- An installed `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp/releases), with Qwen3-ASR audio support
 - A Qwen3-ASR GGUF model and its mmproj already present in the same Hugging Face cache snapshot
 
 RecoGUI itself does not require Python or `uv` at runtime. End users do not need Node.js, pnpm, Rust, or a checkout of this repository.
@@ -29,13 +28,13 @@ RecoGUI itself does not require Python or `uv` at runtime. End users do not need
 ## Usage
 
 1. Download the latest build from [GitHub Releases](https://github.com/ph0ryn/RecoGUI/releases/latest).
-2. Install llama.cpp, then download a Qwen3-ASR GGUF model and its mmproj to the Hugging Face cache. For example, with the Hugging Face Hub CLI:
+2. Download a Qwen3-ASR GGUF model and its mmproj to the Hugging Face cache. For example, with the Hugging Face Hub CLI:
 
    ```sh
    hf download ggml-org/Qwen3-ASR-0.6B-GGUF Qwen3-ASR-0.6B-Q8_0.gguf mmproj-Qwen3-ASR-0.6B-Q8_0.gguf
    ```
 
-   RecoGUI finds `llama-server` on PATH or in standard Homebrew/Nix locations. To use another location, set `RECOGUI_LLAMA_SERVER` to its executable path. RecoGUI starts and stops its own local server; you do not need to run one manually.
+   RecoGUI embeds [llama.cpp through `llama-cpp-2`](https://github.com/utilityai/llama-cpp-rs) and performs audio inference with Metal. No separate llama.cpp installation or server is needed. `RECOGUI_LLAMA_SERVER` is no longer used. Audio is passed directly as 16 kHz PCM; inference does not create an HTTP server or audio files.
 3. If macOS blocks the first launch, remove the quarantine attribute:
 
    ```sh
@@ -48,7 +47,7 @@ Each cached GGUF quantization appears as a separate model entry. RecoGUI pairs i
 
 ### CLI
 
-The release also includes `reco-cli`, an independent interface that shares the Rust application core and SQLite history with the GUI. It can transcribe files, print the full history as JSON, and export one or more sessions in every GUI format. Transcription runs directly through the shared pipeline and store; it does not enter the GUI's persistent queue. The process shuts down its local `llama-server` after success, failure, or `Ctrl+C`.
+The release also includes `reco-cli`, an independent interface that shares the Rust application core and SQLite history with the GUI. It can transcribe files, print the full history as JSON, and export one or more sessions in every GUI format. Transcription runs directly through the shared pipeline and store; it does not enter the GUI's persistent queue. The process releases its ASR model and joins the native inference thread after success, failure, or `Ctrl+C`. Cancellation is cooperative: an active Metal call or projector load must return before shutdown can finish.
 
 ```sh
 alias reco-cli='/Applications/RecoGUI.app/Contents/MacOS/reco-cli'
@@ -60,7 +59,7 @@ reco-cli export SESSION_ID --format json --output transcript.json
 
 If `--model` is omitted, the CLI uses the saved GUI model selection. Supplying `--model` also updates that saved selection. `history` prints all stored sessions, including their IDs. Supported formats are `txt`, `timestampedTxt`, `markdown`, `json`, `srt`, and `vtt`; exporting multiple session IDs creates a ZIP archive.
 
-The GUI and CLI may run at the same time. Each process owns its own `llama-server` and model memory. CLI sessions appear when the GUI regains focus; active sessions are controlled by the interface that started them. Startup recovery marks unfinished sessions on the next launch after all interfaces have closed; recovering a crash while another interface is still running is not supported.
+The GUI and CLI may run at the same time. Each process owns its own embedded ASR engine and model memory. CLI sessions appear when the GUI regains focus; active sessions are controlled by the interface that started them. Startup recovery marks unfinished sessions on the next launch after all interfaces have closed; recovering a crash while another interface is still running is not supported.
 
 ## Keyboard Shortcuts
 
@@ -78,7 +77,7 @@ The GUI and CLI may run at the same time. Each process owns its own `llama-serve
 ## Current Limitations
 
 - Only Apple Silicon Macs running macOS 15.0 or later are supported.
-- RecoGUI does not download, update, or delete models, or install llama.cpp.
+- RecoGUI does not download, update, or delete models.
 - Existing MLX transcripts remain readable and exportable. Select a GGUF model for new sessions; sessions recorded with MLX cannot be resumed with the GGUF engine.
 - Transcripts cannot be edited or imported back into the app.
 - Original microphone and desktop audio are not retained.
@@ -97,7 +96,8 @@ The commands in this section are for contributors. End users do not need pnpm.
 - Node.js 24
 - pnpm 11.10.0
 - Rust stable with the `aarch64-apple-darwin` target
-- Xcode command line tools
+- CMake 3.14 or later on PATH
+- Xcode or Command Line Tools with Clang/libclang and the macOS SDK
 
 ### Set Up and Run
 
@@ -124,11 +124,11 @@ Rust is a Cargo workspace: `crates/reco-core` owns the shared runtime, `apps/cli
 The desktop app links the Rust library as an `rlib`; standalone `staticlib` and `cdylib` artifacts are not generated.
 The ZIP dependency enables only the Deflate backend used by exports and the `time` feature used for ZIP timestamps, avoiding unused codecs and encryption dependencies.
 
-`pnpm verify` tests ASR requests and process cleanup with a local fixture server. Real-model speech and queue tests require llama.cpp and cached GGUF assets; see [GGUF engine validation](docs/validation.md#qwen3-asr-gguf-engine).
+`pnpm verify` checks embedded-runtime loading errors and uses an explicitly installed, test-only native boundary for deterministic CLI/lifecycle tests. Real-model speech and queue tests require cached GGUF/mmproj assets; see [GGUF engine validation](docs/validation.md#qwen3-asr-gguf-engine).
 
 [Branch and pull-request CI](.github/workflows/check.yml) runs these checks, builds the macOS app with its standalone CLI, and checks the bundled CLI against an empty temporary home directory. It does not publish a release. [Release CI](.github/workflows/release.yml) remains restricted to version tags.
 
-Release CI omits Rust dependency caching because it runs only on version tags, which cannot reuse each other's caches. It uses `line-tables-only` debug information for dev/test builds, retaining backtrace file/line information, debug assertions, and overflow checks. Local development keeps full debug information. CI builds the app without compiling or bundling an ASR runtime. llama.cpp and model files are external runtime requirements. The GGUF integration was verified with llama.cpp `b11342`.
+Release CI omits Rust dependency caching because it runs only on version tags, which cannot reuse each other's caches. It uses `line-tables-only` debug information for dev/test builds, retaining backtrace file/line information, debug assertions, and overflow checks. Local development keeps full debug information. Cargo compiles and statically links llama.cpp through pinned `llama-cpp-2 = 0.1.160` with Metal and MTMD audio support. Models remain external cache assets; no standalone server is bundled.
 
 ## Project Documentation
 

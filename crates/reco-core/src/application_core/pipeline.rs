@@ -137,7 +137,7 @@ pub fn spawn_pipeline(
 }
 
 async fn run_pipeline(
-    spec: PipelineSpec,
+    mut spec: PipelineSpec,
     audio: Arc<AudioCaptureManager>,
     events: mpsc::Sender<PipelineEvent>,
     control: watch::Receiver<PipelineControl>,
@@ -146,7 +146,10 @@ async fn run_pipeline(
         Ok(prepared) => prepared,
         Err(error) => {
             cancel_reserved_source(&spec, &audio);
-            return Err(error);
+            return match spec.loaded_worker.take() {
+                Some(worker) => finish_worker(worker, Err(error)).await,
+                None => Err(error),
+            };
         }
     };
     run_prepared_pipeline(spec, audio, events, control, prepared).await
@@ -173,11 +176,17 @@ async fn run_prepared_pipeline(
             .is_err()
         {
             stop_prepared_source(prepared, audio).await;
-            return Err(CoreError::StoreClosed);
+            return match spec.loaded_worker.take() {
+                Some(worker) => finish_worker(worker, Err(CoreError::StoreClosed)).await,
+                None => Err(CoreError::StoreClosed),
+            };
         }
         if !accepted.await.unwrap_or(false) {
             stop_prepared_source(prepared, audio).await;
-            return Ok(());
+            return match spec.loaded_worker.take() {
+                Some(worker) => finish_worker(worker, Ok(())).await,
+                None => Ok(()),
+            };
         }
     }
     let needs_load = spec.loaded_worker.is_none();
@@ -264,16 +273,14 @@ async fn run_prepared_pipeline(
             if !producer_finished {
                 let _ = producer.await;
             }
-            // Dropping also cancels a model load that is still waiting for /health.
-            drop(worker);
-            return Err(error);
+            return finish_worker(worker, Err(error)).await;
         }
         if let Some(end) = cancelled_end {
             drop(speech_receiver);
             if !producer_finished {
                 let _ = producer.await;
             }
-            drop(worker);
+            finish_worker(worker, Ok(())).await?;
             events
                 .send(PipelineEvent::Finished {
                     session_id: spec.session_id,
@@ -288,7 +295,7 @@ async fn run_prepared_pipeline(
         }
         if live && producer_finished && speech_receiver.is_empty() {
             let (end, resume_sample) = produced.expect("live capture finished successfully");
-            drop(worker);
+            finish_worker(worker, Ok(())).await?;
             events
                 .send(PipelineEvent::Finished {
                     session_id: spec.session_id,
@@ -318,8 +325,7 @@ async fn run_prepared_pipeline(
         if !producer_finished {
             let _ = producer.await;
         }
-        shutdown_worker(worker).await;
-        return Err(CoreError::StoreClosed);
+        return finish_worker(worker, Err(CoreError::StoreClosed)).await;
     }
     if !accepted.await.unwrap_or(false) {
         audio.request_stop();
@@ -327,8 +333,7 @@ async fn run_prepared_pipeline(
         if !producer_finished {
             let _ = producer.await;
         }
-        shutdown_worker(worker).await;
-        return Ok(());
+        return finish_worker(worker, Ok(())).await;
     }
 
     let mut next_index = spec.next_segment_index;
@@ -401,16 +406,19 @@ async fn run_prepared_pipeline(
         if !producer_finished {
             let _ = producer.await;
         }
-        shutdown_worker(worker).await;
-        return Err(error);
+        return finish_worker(worker, Err(error)).await;
     }
 
     let producer_result = if let Some(done) = produced {
         Ok(done)
     } else {
-        producer
-            .await
-            .map_err(|error| CoreError::BlockingTask(error.to_string()))?
+        match producer.await {
+            Ok(result) => result,
+            Err(error) => {
+                return finish_worker(worker, Err(CoreError::BlockingTask(error.to_string())))
+                    .await;
+            }
+        }
     };
     match producer_result {
         Ok((end, final_sample)) => {
@@ -420,9 +428,8 @@ async fn run_prepared_pipeline(
             }
         }
         Err((error, final_sample)) => {
-            shutdown_worker(worker).await;
             let _ = final_sample;
-            return Err(error);
+            return finish_worker(worker, Err(error)).await;
         }
     }
     if let PipelineControl::Finish(end) = *control.borrow() {
@@ -431,7 +438,7 @@ async fn run_prepared_pipeline(
     let worker = if requested_end == PipelineEnd::Natural {
         Some(worker)
     } else {
-        shutdown_worker(worker).await;
+        finish_worker(worker, Ok(())).await?;
         None
     };
     if let Err(error) = events
@@ -449,7 +456,7 @@ async fn run_prepared_pipeline(
             ..
         } = error.0
         {
-            shutdown_worker(worker).await;
+            finish_worker(worker, Ok(())).await?;
         }
         return Err(CoreError::StoreClosed);
     }
@@ -650,8 +657,17 @@ async fn stop_prepared_source(source: PreparedSource, audio: Arc<AudioCaptureMan
     }
 }
 
+async fn finish_worker(worker: AsrEngine, result: Result<(), CoreError>) -> Result<(), CoreError> {
+    match (result, worker.shutdown().await) {
+        (Err(error), Err(shutdown)) => Err(CoreError::WorkerExited(format!(
+            "{error}; ASR shutdown also failed: {shutdown}"
+        ))),
+        (Err(error), Ok(_)) => Err(error),
+        (Ok(()), shutdown) => shutdown.map(|_| ()),
+    }
+}
+
 pub(crate) async fn shutdown_worker(worker: AsrEngine) {
-    let _ = worker.unload_model().await;
     let _ = worker.shutdown().await;
 }
 
@@ -745,9 +761,13 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    #[ignore = "requires a cached GGUF, loadingGated HTTP fixture, and a WAV under 30 seconds with at least three utterances"]
+    #[ignore = "requires RECOGUI_TEST_AUDIO: a WAV under 30 seconds with at least three utterances"]
     async fn live_audio_precedes_model_readiness_and_drains_after_early_stop() {
-        use base64::Engine;
+        if super::super::worker::test_runtime::isolate(
+            "application_core::pipeline::tests::live_audio_precedes_model_readiness_and_drains_after_early_stop",
+        ) {
+            return;
+        }
         use std::{env, time::Duration};
 
         let release = PathBuf::from(env::var("RECOGUI_FIXTURE_RELEASE").unwrap());
@@ -755,6 +775,13 @@ mod tests {
             std::fs::remove_file(&release).unwrap();
         }
         let log = PathBuf::from(env::var("RECOGUI_FIXTURE_LOG").unwrap());
+        super::super::worker::test_runtime::install(
+            super::super::worker::test_runtime::TestRuntimeConfig {
+                log: log.clone(),
+                scenario: "loadingGated".into(),
+                release: Some(release.clone()),
+            },
+        );
         std::fs::write(&log, b"").unwrap();
         let audio = Arc::new(AudioCaptureManager::default());
         let spec = fixture_live_spec(&audio);
@@ -884,29 +911,30 @@ mod tests {
             .collect();
         assert_eq!(records.len(), expected.len());
         for (record, segment) in records.iter().zip(expected) {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(
-                    record["value"]["prompt"]["multimodal_data"][0]
-                        .as_str()
-                        .unwrap(),
-                )
-                .unwrap();
-            let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).unwrap();
-            assert_eq!(
-                wav.samples::<f32>().map(Result::unwrap).collect::<Vec<_>>(),
-                segment.audio
-            );
+            let actual: Vec<f32> = serde_json::from_value(record["samples"].clone()).unwrap();
+            assert_eq!(actual, segment.audio);
         }
     }
 
     #[tokio::test(flavor = "current_thread")]
-    #[ignore = "requires a cached GGUF and loadingGated HTTP fixture; run with --test-threads=1"]
     async fn live_empty_stop_pause_and_source_failure_cancel_model_loading() {
+        if super::super::worker::test_runtime::isolate(
+            "application_core::pipeline::tests::live_empty_stop_pause_and_source_failure_cancel_model_loading",
+        ) {
+            return;
+        }
         use crate::audio_capture::AudioCaptureError;
         use std::{env, time::Duration};
 
         let release = PathBuf::from(env::var("RECOGUI_FIXTURE_RELEASE").unwrap());
         let log = PathBuf::from(env::var("RECOGUI_FIXTURE_LOG").unwrap());
+        super::super::worker::test_runtime::install(
+            super::super::worker::test_runtime::TestRuntimeConfig {
+                log: log.clone(),
+                scenario: "loadingGated".into(),
+                release: Some(release.clone()),
+            },
+        );
         for end in [Some(PipelineEnd::UserStop), Some(PipelineEnd::Pause), None] {
             if release.exists() {
                 std::fs::remove_file(&release).unwrap();
@@ -980,22 +1008,11 @@ mod tests {
                     matches!(result, Err(CoreError::AudioNormalize(message)) if message.contains("disconnected"))
                 );
             }
-            let started: serde_json::Value = serde_json::from_str(
+            assert!(
                 std::fs::read_to_string(&log)
                     .unwrap()
-                    .lines()
-                    .next()
-                    .unwrap(),
-            )
-            .unwrap();
-            assert!(
-                !std::process::Command::new("ps")
-                    .args(["-p", &started["pid"].to_string(), "-o", "pid="])
-                    .output()
-                    .unwrap()
-                    .status
-                    .success(),
-                "cancelled server must be reaped",
+                    .contains("\"event\":\"unload\""),
+                "cancelled native runtime must be released before completion"
             );
             assert!(!release.exists(), "test must never release model readiness");
         }
