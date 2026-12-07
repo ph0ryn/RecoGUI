@@ -305,7 +305,7 @@ impl Desktop {
         key: &'static str,
         current: impl Into<SharedString>,
         enabled: bool,
-        options: Vec<ObservedElement<Stateful<Div>>>,
+        options: impl FnOnce(&Self, &Context<Self>) -> Vec<ObservedElement<Stateful<Div>>>,
         cx: &Context<Self>,
     ) -> Div {
         let open = enabled && self.open_picker == Some(key);
@@ -392,7 +392,7 @@ impl Desktop {
                                 .border_color(theme::line_dark())
                                 .bg(theme::panel())
                                 .shadow_lg()
-                                .children(options),
+                                .children(options(self, cx)),
                         ),
                 )
                 .with_priority(gpui_kit::base::POPUP_PRIORITY),
@@ -808,53 +808,56 @@ impl Desktop {
                         .map(|d| d.name.clone())
                         .unwrap_or_else(|| "選択中のデバイス".into()),
                 };
-                let mut mic_options = vec![
-                    self.tone_button(
-                        "default-device",
-                        "システムの既定",
-                        enabled,
-                        if self.preferences.default_input_device_id.is_none() {
-                            Tone::OptionSelected
-                        } else {
-                            Tone::Option
-                        },
-                        cx,
-                        |s, _, _| {
-                            s.preferences.default_input_device_id = None;
-                            s.open_picker = None;
-                            s.save()
-                        },
-                    )
-                    .w_full(),
-                ];
-                for (i, d) in self.devices.iter().enumerate() {
-                    let id = d.id.clone();
-                    let selected = self.preferences.default_input_device_id.as_ref() == Some(&id);
-                    mic_options.push(
-                        self.tone_button(
-                            ("device", i),
-                            &d.name,
-                            enabled,
-                            if selected {
-                                Tone::OptionSelected
-                            } else {
-                                Tone::Option
-                            },
-                            cx,
-                            move |s, _, _| {
-                                s.preferences.default_input_device_id = Some(id.clone());
-                                s.open_picker = None;
-                                s.save()
-                            },
-                        )
-                        .w_full(),
-                    );
-                }
                 body = body.child(self.section("マイク入力")).child(self.selector(
                     "settings-mic",
                     current_mic,
                     enabled,
-                    mic_options,
+                    |s, cx| {
+                        let mut options = vec![
+                            s.tone_button(
+                                "default-device",
+                                "システムの既定",
+                                enabled,
+                                if s.preferences.default_input_device_id.is_none() {
+                                    Tone::OptionSelected
+                                } else {
+                                    Tone::Option
+                                },
+                                cx,
+                                |s, _, _| {
+                                    s.preferences.default_input_device_id = None;
+                                    s.open_picker = None;
+                                    s.save()
+                                },
+                            )
+                            .w_full(),
+                        ];
+                        for (i, d) in s.devices.iter().enumerate() {
+                            let id = d.id.clone();
+                            let selected =
+                                s.preferences.default_input_device_id.as_ref() == Some(&id);
+                            options.push(
+                                s.tone_button(
+                                    ("device", i),
+                                    &d.name,
+                                    enabled,
+                                    if selected {
+                                        Tone::OptionSelected
+                                    } else {
+                                        Tone::Option
+                                    },
+                                    cx,
+                                    move |s, _, _| {
+                                        s.preferences.default_input_device_id = Some(id.clone());
+                                        s.open_picker = None;
+                                        s.save()
+                                    },
+                                )
+                                .w_full(),
+                            );
+                        }
+                        options
+                    },
                     cx,
                 ));
 
@@ -877,84 +880,6 @@ impl Desktop {
                         )
                     })
                     .unwrap_or_else(|| "モデルを選択…".into());
-                let mut model_options = Vec::new();
-                if let Some(selected) = self.model.as_ref().and_then(|m| m.selected.as_ref()) {
-                    let listed = self.models.iter().any(|m| {
-                        m.reference.repo_id == selected.repo_id
-                            && m.reference.revision == selected.revision
-                            && m.reference.file_name == selected.file_name
-                    });
-                    if !listed {
-                        let missing = format!(
-                            "利用不可 · {} · {} · {}",
-                            selected.repo_id,
-                            selected.file_name.as_deref().unwrap_or(""),
-                            selected.revision.chars().take(8).collect::<String>()
-                        );
-                        model_options.push(
-                            self.button("model-unavailable", missing, false, cx, |_, _, _| {})
-                                .w_full(),
-                        );
-                    }
-                }
-                for (i, m) in self.models.iter().enumerate() {
-                    let r = m.reference.clone();
-                    let selected = self
-                        .model
-                        .as_ref()
-                        .and_then(|m| m.selected.as_ref())
-                        .is_some_and(|v| {
-                            v.repo_id == r.repo_id
-                                && v.revision == r.revision
-                                && v.file_name == r.file_name
-                        });
-                    let name = format!(
-                        "{} · {} · {}",
-                        r.repo_id,
-                        r.file_name.as_deref().unwrap_or(""),
-                        r.revision.chars().take(8).collect::<String>()
-                    );
-                    model_options.push(
-                        self.tone_button(
-                            ("model", i),
-                            name,
-                            enabled,
-                            if selected {
-                                Tone::OptionSelected
-                            } else {
-                                Tone::Option
-                            },
-                            cx,
-                            move |s, _, cx| {
-                                let c = s.core.clone();
-                                let r = r.clone();
-                                s.open_picker = None;
-                                s.task(async move { c.model_select(r).await }, cx, |s, v, _, _| {
-                                    match v {
-                                        Ok(m) => {
-                                            s.model = Some(m);
-                                            s.check_language()
-                                        }
-                                        Err(e) => s.toast = Some(e.to_string()),
-                                    }
-                                })
-                            },
-                        )
-                        .w_full(),
-                    );
-                }
-                if model_options.is_empty() {
-                    model_options.push(
-                        self.button(
-                            "model-empty",
-                            "キャッシュ済みのモデルがありません",
-                            false,
-                            cx,
-                            |_, _, _| {},
-                        )
-                        .w_full(),
-                    );
-                }
                 body = body
                     .child(
                         div()
@@ -981,7 +906,97 @@ impl Desktop {
                         "settings-model",
                         current_model,
                         enabled,
-                        model_options,
+                        |s, cx| {
+                            let mut options = Vec::new();
+                            if let Some(selected) =
+                                s.model.as_ref().and_then(|m| m.selected.as_ref())
+                            {
+                                let listed = s.models.iter().any(|m| {
+                                    m.reference.repo_id == selected.repo_id
+                                        && m.reference.revision == selected.revision
+                                        && m.reference.file_name == selected.file_name
+                                });
+                                if !listed {
+                                    let missing = format!(
+                                        "利用不可 · {} · {} · {}",
+                                        selected.repo_id,
+                                        selected.file_name.as_deref().unwrap_or(""),
+                                        selected.revision.chars().take(8).collect::<String>()
+                                    );
+                                    options.push(
+                                        s.button(
+                                            "model-unavailable",
+                                            missing,
+                                            false,
+                                            cx,
+                                            |_, _, _| {},
+                                        )
+                                        .w_full(),
+                                    );
+                                }
+                            }
+                            for (i, m) in s.models.iter().enumerate() {
+                                let r = m.reference.clone();
+                                let selected = s
+                                    .model
+                                    .as_ref()
+                                    .and_then(|m| m.selected.as_ref())
+                                    .is_some_and(|v| {
+                                        v.repo_id == r.repo_id
+                                            && v.revision == r.revision
+                                            && v.file_name == r.file_name
+                                    });
+                                let name = format!(
+                                    "{} · {} · {}",
+                                    r.repo_id,
+                                    r.file_name.as_deref().unwrap_or(""),
+                                    r.revision.chars().take(8).collect::<String>()
+                                );
+                                options.push(
+                                    s.tone_button(
+                                        ("model", i),
+                                        name,
+                                        enabled,
+                                        if selected {
+                                            Tone::OptionSelected
+                                        } else {
+                                            Tone::Option
+                                        },
+                                        cx,
+                                        move |s, _, cx| {
+                                            let c = s.core.clone();
+                                            let r = r.clone();
+                                            s.open_picker = None;
+                                            s.task(
+                                                async move { c.model_select(r).await },
+                                                cx,
+                                                |s, v, _, _| match v {
+                                                    Ok(m) => {
+                                                        s.model = Some(m);
+                                                        s.check_language()
+                                                    }
+                                                    Err(e) => s.toast = Some(e.to_string()),
+                                                },
+                                            )
+                                        },
+                                    )
+                                    .w_full(),
+                                );
+                            }
+                            if options.is_empty() {
+                                options.push(
+                                    s.button(
+                                        "model-empty",
+                                        "キャッシュ済みのモデルがありません",
+                                        false,
+                                        cx,
+                                        |_, _, _| {},
+                                    )
+                                    .w_full(),
+                                );
+                            }
+                            options
+                        },
                         cx,
                     ))
                     .child(self.hint(self.model_label()));
@@ -995,58 +1010,62 @@ impl Desktop {
                 }
 
                 let langs = self.languages();
+                let has_langs = langs.is_some();
                 let current_lang = self
                     .preferences
                     .transcription_language
                     .clone()
                     .unwrap_or_else(|| "自動".into());
-                let mut lang_options = vec![
-                    self.tone_button(
-                        "auto-language",
-                        "自動",
-                        enabled && langs.is_some(),
-                        if self.preferences.transcription_language.is_none() {
-                            Tone::OptionSelected
-                        } else {
-                            Tone::Option
-                        },
-                        cx,
-                        |s, _, _| {
-                            s.preferences.transcription_language = None;
-                            s.open_picker = None;
-                            s.save()
-                        },
-                    )
-                    .w_full(),
-                ];
-                for (i, lang) in langs.unwrap_or_default().iter().enumerate() {
-                    let lang = lang.clone();
-                    let selected = self.preferences.transcription_language.as_ref() == Some(&lang);
-                    lang_options.push(
-                        self.tone_button(
-                            ("lang", i),
-                            lang.clone(),
-                            enabled,
-                            if selected {
-                                Tone::OptionSelected
-                            } else {
-                                Tone::Option
-                            },
-                            cx,
-                            move |s, _, _| {
-                                s.preferences.transcription_language = Some(lang.clone());
-                                s.open_picker = None;
-                                s.save()
-                            },
-                        )
-                        .w_full(),
-                    );
-                }
                 body = body.child(self.section("認識言語")).child(self.selector(
                     "settings-lang",
                     current_lang,
-                    enabled && langs.is_some(),
-                    lang_options,
+                    enabled && has_langs,
+                    |s, cx| {
+                        let mut options = vec![
+                            s.tone_button(
+                                "auto-language",
+                                "自動",
+                                enabled && has_langs,
+                                if s.preferences.transcription_language.is_none() {
+                                    Tone::OptionSelected
+                                } else {
+                                    Tone::Option
+                                },
+                                cx,
+                                |s, _, _| {
+                                    s.preferences.transcription_language = None;
+                                    s.open_picker = None;
+                                    s.save()
+                                },
+                            )
+                            .w_full(),
+                        ];
+                        for (i, lang) in langs.unwrap_or_default().iter().enumerate() {
+                            let lang = lang.clone();
+                            let selected =
+                                s.preferences.transcription_language.as_ref() == Some(&lang);
+                            options.push(
+                                s.tone_button(
+                                    ("lang", i),
+                                    lang.clone(),
+                                    enabled,
+                                    if selected {
+                                        Tone::OptionSelected
+                                    } else {
+                                        Tone::Option
+                                    },
+                                    cx,
+                                    move |s, _, _| {
+                                        s.preferences.transcription_language = Some(lang.clone());
+                                        s.open_picker = None;
+                                        s.save()
+                                    },
+                                )
+                                .w_full(),
+                            );
+                        }
+                        options
+                    },
                     cx,
                 ));
                 if !enabled {
@@ -1063,44 +1082,6 @@ impl Desktop {
                     .copied()
                     .map(status_label)
                     .unwrap_or("すべての状態");
-                let status_options = [
-                    None,
-                    Some(SessionStatus::Preparing),
-                    Some(SessionStatus::Running),
-                    Some(SessionStatus::Pausing),
-                    Some(SessionStatus::Paused),
-                    Some(SessionStatus::Stopping),
-                    Some(SessionStatus::Completed),
-                    Some(SessionStatus::Stopped),
-                    Some(SessionStatus::Failed),
-                    Some(SessionStatus::Abandoned),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(i, opt)| {
-                    let label = opt.map(status_label).unwrap_or("すべての状態");
-                    let selected = opt.map(status_label)
-                        == self.query.statuses.first().copied().map(status_label);
-                    self.tone_button(
-                        ("status", i),
-                        label,
-                        true,
-                        if selected {
-                            Tone::OptionSelected
-                        } else {
-                            Tone::Option
-                        },
-                        cx,
-                        move |s, _, cx| {
-                            s.query.statuses = opt.into_iter().collect();
-                            s.open_picker = None;
-                            s.history(false, cx)
-                        },
-                    )
-                    .w_full()
-                })
-                .collect();
-
                 let current_kind = self
                     .query
                     .input_kinds
@@ -1108,85 +1089,136 @@ impl Desktop {
                     .copied()
                     .map(input_kind_label)
                     .unwrap_or("すべての入力");
-                let kind_options = [
-                    None,
-                    Some(InputKind::Microphone),
-                    Some(InputKind::SystemAudio),
-                    Some(InputKind::File),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(i, opt)| {
-                    let label = opt.map(input_kind_label).unwrap_or("すべての入力");
-                    let selected = opt.map(input_kind_label)
-                        == self
-                            .query
-                            .input_kinds
-                            .first()
-                            .copied()
-                            .map(input_kind_label);
-                    self.tone_button(
-                        ("kind", i),
-                        label,
-                        true,
-                        if selected {
-                            Tone::OptionSelected
-                        } else {
-                            Tone::Option
-                        },
-                        cx,
-                        move |s, _, cx| {
-                            s.query.input_kinds = opt.into_iter().collect();
-                            s.open_picker = None;
-                            s.history(false, cx)
-                        },
-                    )
-                    .w_full()
-                })
-                .collect();
-
                 let current_sort = match self.query.sort {
                     HistorySort::Newest => "新しい順",
                     HistorySort::Oldest => "古い順",
                     HistorySort::Longest => "長い順",
                 };
-                let sort_options = [
-                    (HistorySort::Newest, "新しい順"),
-                    (HistorySort::Oldest, "古い順"),
-                    (HistorySort::Longest, "長い順"),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(i, (sort, label))| {
-                    let selected =
-                        std::mem::discriminant(&sort) == std::mem::discriminant(&self.query.sort);
-                    self.tone_button(
-                        ("sort", i),
-                        label,
-                        true,
-                        if selected {
-                            Tone::OptionSelected
-                        } else {
-                            Tone::Option
-                        },
-                        cx,
-                        move |s, _, cx| {
-                            s.query.sort = sort;
-                            s.open_picker = None;
-                            s.history(false, cx)
-                        },
-                    )
-                    .w_full()
-                })
-                .collect();
-
                 body = body
                     .child(self.section("状態"))
-                    .child(self.selector("filter-status", current_status, true, status_options, cx))
+                    .child(self.selector(
+                        "filter-status",
+                        current_status,
+                        true,
+                        |s, cx| {
+                            [
+                                None,
+                                Some(SessionStatus::Preparing),
+                                Some(SessionStatus::Running),
+                                Some(SessionStatus::Pausing),
+                                Some(SessionStatus::Paused),
+                                Some(SessionStatus::Stopping),
+                                Some(SessionStatus::Completed),
+                                Some(SessionStatus::Stopped),
+                                Some(SessionStatus::Failed),
+                                Some(SessionStatus::Abandoned),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, opt)| {
+                                let label = opt.map(status_label).unwrap_or("すべての状態");
+                                let selected = opt.map(status_label)
+                                    == s.query.statuses.first().copied().map(status_label);
+                                s.tone_button(
+                                    ("status", i),
+                                    label,
+                                    true,
+                                    if selected {
+                                        Tone::OptionSelected
+                                    } else {
+                                        Tone::Option
+                                    },
+                                    cx,
+                                    move |s, _, cx| {
+                                        s.query.statuses = opt.into_iter().collect();
+                                        s.open_picker = None;
+                                        s.history(false, cx)
+                                    },
+                                )
+                                .w_full()
+                            })
+                            .collect()
+                        },
+                        cx,
+                    ))
                     .child(self.section("入力"))
-                    .child(self.selector("filter-input", current_kind, true, kind_options, cx))
+                    .child(self.selector(
+                        "filter-input",
+                        current_kind,
+                        true,
+                        |s, cx| {
+                            [
+                                None,
+                                Some(InputKind::Microphone),
+                                Some(InputKind::SystemAudio),
+                                Some(InputKind::File),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, opt)| {
+                                let label = opt.map(input_kind_label).unwrap_or("すべての入力");
+                                let selected = opt.map(input_kind_label)
+                                    == s.query.input_kinds.first().copied().map(input_kind_label);
+                                s.tone_button(
+                                    ("kind", i),
+                                    label,
+                                    true,
+                                    if selected {
+                                        Tone::OptionSelected
+                                    } else {
+                                        Tone::Option
+                                    },
+                                    cx,
+                                    move |s, _, cx| {
+                                        s.query.input_kinds = opt.into_iter().collect();
+                                        s.open_picker = None;
+                                        s.history(false, cx)
+                                    },
+                                )
+                                .w_full()
+                            })
+                            .collect()
+                        },
+                        cx,
+                    ))
                     .child(self.section("並び順"))
-                    .child(self.selector("filter-sort", current_sort, true, sort_options, cx));
+                    .child(self.selector(
+                        "filter-sort",
+                        current_sort,
+                        true,
+                        |s, cx| {
+                            [
+                                (HistorySort::Newest, "新しい順"),
+                                (HistorySort::Oldest, "古い順"),
+                                (HistorySort::Longest, "長い順"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (sort, label))| {
+                                let selected = std::mem::discriminant(&sort)
+                                    == std::mem::discriminant(&s.query.sort);
+                                s.tone_button(
+                                    ("sort", i),
+                                    label,
+                                    true,
+                                    if selected {
+                                        Tone::OptionSelected
+                                    } else {
+                                        Tone::Option
+                                    },
+                                    cx,
+                                    move |s, _, cx| {
+                                        s.query.sort = sort;
+                                        s.open_picker = None;
+                                        s.history(false, cx)
+                                    },
+                                )
+                                .w_full()
+                            })
+                            .collect()
+                        },
+                        cx,
+                    ));
             }
         }
         body

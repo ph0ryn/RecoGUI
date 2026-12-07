@@ -7,19 +7,116 @@ use gpui_kit::base::{ObservedElement, TestSupportExt as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::BTreeMap;
 
-fn local_time(t: time::OffsetDateTime) -> time::OffsetDateTime {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_foundation::{NSDate, NSTimeZone};
-        let date = NSDate::dateWithTimeIntervalSince1970(t.unix_timestamp() as f64);
-        let seconds = NSTimeZone::localTimeZone().secondsFromGMTForDate(&date);
-        let offset = time::UtcOffset::from_whole_seconds(seconds as i32)
-            .expect("valid system time zone offset");
-        t.to_offset(offset)
+/// The transcript is a virtualized list: only the segments inside the viewport
+/// are built and shaped on each frame.
+///
+/// The list remembers which rows it currently mirrors, so a live segment can be
+/// spliced onto the end without losing the reader's position.
+pub(super) struct TranscriptList {
+    state: ListState,
+    /// The session and query the rendered rows belong to. When either changes
+    /// the rows mean something else and the list has to be rebuilt.
+    synced: Option<(String, String)>,
+    /// Positions of the matching segments inside the session's `segments`.
+    visible: Vec<usize>,
+    /// The reader asked for the newest segment before its rows were known.
+    pinned: bool,
+}
+
+impl TranscriptList {
+    pub(super) fn new() -> Self {
+        Self {
+            state: ListState::new(0, ListAlignment::Top, px(400.)),
+            synced: None,
+            visible: Vec::new(),
+            pinned: false,
+        }
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        t
+    /// Rebuilds the row mapping for this frame.
+    fn sync(&mut self, session: &str, query: &str, visible: Vec<usize>) {
+        let count = visible.len();
+        // The rows the reader asked for are known from here on.
+        let pinned = std::mem::take(&mut self.pinned);
+        let rebuilt = self
+            .synced
+            .as_ref()
+            .is_none_or(|(s, q)| s != session || q != query);
+        if rebuilt {
+            self.synced = Some((session.to_owned(), query.to_owned()));
+            if pinned {
+                self.state.reset(count);
+                self.state.set_follow_mode(FollowMode::Tail);
+            } else if count == 0 {
+                self.state.reset(count);
+                self.state.set_follow_mode(FollowMode::Normal);
+            } else {
+                // Tail mode lets the reader resume following by scrolling back
+                // to the newest segment. Arming it anchors the end, so the reset
+                // that follows discards that anchor again and opens at the top.
+                self.state.set_follow_mode(FollowMode::Tail);
+                self.state.pause_following_tail();
+                self.state.reset(count);
+            }
+        } else if count > self.visible.len() {
+            let start = self.visible.len();
+            self.state.splice(start..start, count - start);
+        } else if count < self.visible.len() {
+            self.state.reset(count);
+        }
+        self.visible = visible;
+    }
+    /// Drops the rows of a session that is no longer shown.
+    fn forget(&mut self) {
+        self.synced = None;
+        self.visible.clear();
+        self.pinned = false;
+        self.state.reset(0);
+        self.state.set_follow_mode(FollowMode::Normal);
+    }
+    /// Whether new segments should scroll the reader along.
+    pub(super) fn at_bottom(&self) -> bool {
+        self.state.is_following_tail() || self.state.item_count() == 0
+    }
+    pub(super) fn scroll_to_bottom(&mut self) {
+        self.pinned = true;
+        self.state.set_follow_mode(FollowMode::Tail);
+    }
+}
+
+/// The system time zone, resolved once per frame instead of once per row.
+struct LocalClock {
+    #[cfg(target_os = "macos")]
+    zone: objc2::rc::Retained<objc2_foundation::NSTimeZone>,
+}
+
+impl LocalClock {
+    fn new() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                zone: objc2_foundation::NSTimeZone::localTimeZone(),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self {}
+        }
+    }
+    /// Renders a UTC timestamp in the system's local time zone.
+    fn local_time(&self, t: time::OffsetDateTime) -> time::OffsetDateTime {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_foundation::NSDate;
+            let date = NSDate::dateWithTimeIntervalSince1970(t.unix_timestamp() as f64);
+            let seconds = self.zone.secondsFromGMTForDate(&date);
+            let offset = time::UtcOffset::from_whole_seconds(seconds as i32)
+                .expect("valid system time zone offset");
+            t.to_offset(offset)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            t
+        }
     }
 }
 
@@ -40,13 +137,13 @@ impl Desktop {
         };
         self.sessions.get(id)
     }
-    fn ordered_ids(&self) -> Vec<String> {
-        let mut ids = self.visible.clone();
+    fn ordered_ids(&self) -> Vec<&str> {
+        let mut ids = self.visible.iter().map(String::as_str).collect::<Vec<_>>();
         if self.default_query()
             && let Some(id) = self.sessions.active_session_id()
         {
-            ids.retain(|x| x != id);
-            ids.insert(0, id.into());
+            ids.retain(|x| *x != id);
+            ids.insert(0, id);
         }
         ids
     }
@@ -59,7 +156,10 @@ impl Desktop {
                 order.iter().position(|x| x == a),
                 order.iter().position(|x| x == &id),
             ) {
-                self.selected = order[i.min(j)..=i.max(j)].to_vec()
+                self.selected = order[i.min(j)..=i.max(j)]
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .collect()
             }
         } else if mods.platform {
             if self.selected.contains(&id) {
@@ -73,9 +173,9 @@ impl Desktop {
             self.anchor = Some(id)
         }
         self.transcript.update(cx, |i, cx| i.set_value("", w, cx));
-        self.scroll = ScrollHandle::new();
+        self.transcript_list.forget();
         if self.sessions.active_session_id() == self.selected.first().map(String::as_str) {
-            self.scroll.scroll_to_bottom()
+            self.transcript_list.scroll_to_bottom()
         }
         self.persist_selection();
         self.load_detail(cx);
@@ -319,16 +419,17 @@ impl Desktop {
         &self,
         index: usize,
         id: &str,
+        local: Option<time::OffsetDateTime>,
         cx: &Context<Self>,
     ) -> ObservedElement<Stateful<Div>> {
         let Some(entity) = self.sessions.get(id) else {
             return div().id(("history-row", index)).test_support();
         };
-        let selected = self.selected.contains(&id.to_string());
+        let selected = self.selected.iter().any(|selected| selected == id);
         let v = &entity.summary;
-        let started = parse_timestamp(&v.started_at)
-            .map(|t| format_date(local_time(t)))
-            .unwrap_or_else(|_| v.started_at.clone());
+        let started = local
+            .map(format_date)
+            .unwrap_or_else(|| v.started_at.clone());
         let (marker, marker_color) = status_marker(v.status);
         let id = id.to_string();
         div()
@@ -591,21 +692,9 @@ impl Desktop {
                     .child(message),
             );
         } else {
-            let today = local_time(time::OffsetDateTime::now_utc());
-            let group = |s: &Self, id: &str| -> String {
-                if s.default_query() && s.sessions.active_session_id() == Some(id) {
-                    return "処理中".into();
-                }
-                if matches!(s.query.sort, HistorySort::Longest) {
-                    return "長い順".into();
-                }
-                s.sessions
-                    .get(id)
-                    .and_then(|e| parse_timestamp(&e.summary.started_at).ok())
-                    .map(|t| day_group(local_time(t), today))
-                    .unwrap_or_else(|| "日時不明".into())
-            };
-            let mut list = div()
+            let clock = LocalClock::new();
+            let today = clock.local_time(time::OffsetDateTime::now_utc());
+            let mut rows = div()
                 .id("history-list")
                 .v_flex()
                 .w_full()
@@ -614,14 +703,29 @@ impl Desktop {
                 .overflow_y_scroll();
             let mut last = String::new();
             for (index, id) in ids.into_iter().enumerate() {
-                let heading = group(self, &id);
+                // Parse and localize each row once; the heading and the row label share it.
+                let local = self
+                    .sessions
+                    .get(id)
+                    .and_then(|e| parse_timestamp(&e.summary.started_at).ok())
+                    .map(|t| clock.local_time(t));
+                let heading =
+                    if self.default_query() && self.sessions.active_session_id() == Some(id) {
+                        "処理中".into()
+                    } else if matches!(self.query.sort, HistorySort::Longest) {
+                        "長い順".into()
+                    } else {
+                        local
+                            .map(|t| day_group(t, today))
+                            .unwrap_or_else(|| "日時不明".into())
+                    };
                 if heading != last {
-                    list = list.child(Self::date_heading(&heading));
+                    rows = rows.child(Self::date_heading(&heading));
                     last = heading;
                 }
-                list = list.child(self.history_row(index, &id, cx));
+                rows = rows.child(self.history_row(index, id, local, cx));
             }
-            d = d.child(list);
+            d = d.child(rows);
             if self.next.is_some() {
                 d = d.child(
                     // Leave room for the record button floating over this row.
@@ -681,7 +785,7 @@ impl Desktop {
             .px_2p5()
             .text_size(px(11.5))
     }
-    fn detail_pane(&self, cx: &Context<Self>) -> Div {
+    fn detail_pane(&mut self, cx: &mut Context<Self>) -> Div {
         let mut d = div()
             .v_flex()
             .size_full()
@@ -817,7 +921,11 @@ impl Desktop {
                 ),
             );
         }
+        // Reuse the row buffer so filtering does not allocate a new vector each frame.
+        let mut visible = std::mem::take(&mut self.transcript_list.visible);
+        visible.clear();
         let Some(entity) = self.single() else {
+            self.transcript_list.forget();
             return d.child(
                 self.centered_card()
                     .text_sm()
@@ -826,6 +934,15 @@ impl Desktop {
             );
         };
         let v = &entity.summary;
+        let session_id = v.id.clone();
+        let q = self.transcript.read(cx).value();
+        for (position, seg) in entity.segments.iter().enumerate() {
+            if seg.text.contains(q.as_str()) {
+                visible.push(position);
+            }
+        }
+        let matching = visible.len();
+        let segments_loaded = entity.segments_loaded;
         let active = self.sessions.active_session_id() == Some(&v.id);
         let live = is_live_input(v.input_kind);
         let progress = if live || matches!(v.status, SessionStatus::Completed) {
@@ -987,12 +1104,6 @@ impl Desktop {
                 )
                 .child(header_actions),
         );
-        let q = self.transcript.read(cx).value().to_string();
-        let matching = entity
-            .segments
-            .iter()
-            .filter(|seg| seg.text.contains(q.as_str()))
-            .collect::<Vec<_>>();
         d = d.child(
             div()
                 .h(px(40.))
@@ -1030,12 +1141,12 @@ impl Desktop {
                                     .flex_shrink_0()
                                     .text_xs()
                                     .font_medium()
-                                    .text_color(if matching.is_empty() {
+                                    .text_color(if matching == 0 {
                                         theme::danger()
                                     } else {
                                         theme::muted()
                                     })
-                                    .child(format!("{}件", matching.len())),
+                                    .child(format!("{matching}件")),
                             )
                         })
                         .child(
@@ -1107,105 +1218,52 @@ impl Desktop {
                     ),
             )
         }
-        let mut transcript = div()
-            .v_flex()
+        let message = if !q.is_empty() {
+            "一致する発言はありません"
+        } else if !segments_loaded {
+            "詳細を読み込んでいます…"
+        } else if active {
+            "最初の発言を待っています…"
+        } else {
+            "保存された発言はありません"
+        };
+        // Everything above only borrowed the session; the list state can be
+        // reconciled with this frame's rows now.
+        self.transcript_list.sync(&session_id, q.as_str(), visible);
+        let content = if matching == 0 {
+            div()
+                .v_flex()
+                .w_full()
+                .max_w(px(820.))
+                .px_8()
+                .py_6()
+                .child(
+                    div()
+                        .h_flex()
+                        .justify_center()
+                        .py_8()
+                        .text_sm()
+                        .text_color(theme::muted())
+                        .child(message),
+                )
+                .into_any_element()
+        } else {
+            let render_row = cx.processor(
+                |this: &mut Self, row: usize, _: &mut Window, cx: &mut Context<Self>| {
+                    this.transcript_row(row, cx)
+                },
+            );
+            list(
+                self.transcript_list.state.clone(),
+                move |row, window, cx| render_row(row, window, cx),
+            )
             .w_full()
+            .h_full()
             .max_w(px(820.))
             .px_8()
             .py_6()
-            .gap_5();
-        if matching.is_empty() {
-            let message = if !q.is_empty() {
-                "一致する発言はありません"
-            } else if !entity.segments_loaded {
-                "詳細を読み込んでいます…"
-            } else if active {
-                "最初の発言を待っています…"
-            } else {
-                "保存された発言はありません"
-            };
-            transcript = transcript.child(
-                div()
-                    .h_flex()
-                    .justify_center()
-                    .py_8()
-                    .text_sm()
-                    .text_color(theme::muted())
-                    .child(message),
-            );
-        }
-        for seg in matching {
-            let text = seg.text.clone();
-            let index = seg.index as usize;
-            let mut content = StyledText::new(text.clone());
-            if !q.is_empty() {
-                content = content.with_highlights(text.match_indices(q.as_str()).map(
-                    |(start, matched)| {
-                        (
-                            start..start + matched.len(),
-                            HighlightStyle {
-                                color: Some(theme::ink()),
-                                font_weight: Some(FontWeight::BOLD),
-                                background_color: Some(theme::highlight()),
-                                ..Default::default()
-                            },
-                        )
-                    },
-                ));
-            }
-            let group: SharedString = format!("segment-{index}").into();
-            transcript = transcript.child(
-                div()
-                    .id(("segment", index))
-                    .group(group.clone())
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_start()
-                            .w_full()
-                            .gap_6()
-                            .child(
-                                div()
-                                    .w(px(52.))
-                                    .flex_shrink_0()
-                                    .pt(px(3.))
-                                    .text_xs()
-                                    .text_color(theme::muted())
-                                    .child(format_timestamp(seg.start_ms)),
-                            )
-                            .child(
-                                div()
-                                    .id(("segment-text", index))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(14.5))
-                                    .line_height(px(26.))
-                                    .text_color(theme::ink())
-                                    .child(content)
-                                    .test_support(),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .opacity(0.0)
-                                    .group_hover(group, |style| style.opacity(1.0))
-                                    .child(
-                                        self.button(
-                                            ("copy-line", index),
-                                            "コピー",
-                                            true,
-                                            cx,
-                                            move |s, _, cx| s.copy(text.clone(), cx),
-                                        )
-                                        .h(px(22.))
-                                        .px_2()
-                                        .text_size(px(11.)),
-                                    ),
-                            ),
-                    )
-                    .test_support(),
-            );
-        }
+            .into_any_element()
+        };
         d = d.child(
             div()
                 .id("segments-frame")
@@ -1218,13 +1276,11 @@ impl Desktop {
                         .id("segments")
                         .v_flex()
                         .size_full()
-                        .overflow_y_scroll()
-                        .overflow_x_hidden()
-                        .track_scroll(&self.scroll)
+                        .overflow_hidden()
                         .test_support()
-                        .child(transcript),
+                        .child(content),
                 )
-                .vertical_scrollbar(&self.scroll),
+                .vertical_scrollbar(&self.transcript_list.state),
         );
         if active {
             d = d.child(
@@ -1238,11 +1294,91 @@ impl Desktop {
                         true,
                         Tone::Subtle,
                         cx,
-                        |s, _, _| s.scroll.scroll_to_bottom(),
+                        |s, _, _| s.transcript_list.scroll_to_bottom(),
                     )),
             );
         }
         d
+    }
+    /// Builds one transcript row. The virtualized list calls this only for the
+    /// rows that are inside the viewport.
+    fn transcript_row(&self, row: usize, cx: &Context<Self>) -> AnyElement {
+        let Some(position) = self.transcript_list.visible.get(row).copied() else {
+            return div().into_any_element();
+        };
+        let Some(seg) = self.single().and_then(|e| e.segments.get(position)) else {
+            return div().into_any_element();
+        };
+        let q = self.transcript.read(cx).value();
+        let text = seg.text.clone();
+        let index = seg.index as usize;
+        let mut content = StyledText::new(text.clone());
+        if !q.is_empty() {
+            content =
+                content.with_highlights(text.match_indices(q.as_str()).map(|(start, matched)| {
+                    (
+                        start..start + matched.len(),
+                        HighlightStyle {
+                            color: Some(theme::ink()),
+                            font_weight: Some(FontWeight::BOLD),
+                            background_color: Some(theme::highlight()),
+                            ..Default::default()
+                        },
+                    )
+                }));
+        }
+        let group: SharedString = format!("segment-{index}").into();
+        div()
+            .id(("segment", index))
+            .group(group.clone())
+            .pb_5()
+            .child(
+                div()
+                    .h_flex()
+                    .items_start()
+                    .w_full()
+                    .gap_6()
+                    .child(
+                        div()
+                            .w(px(52.))
+                            .flex_shrink_0()
+                            .pt(px(3.))
+                            .text_xs()
+                            .text_color(theme::muted())
+                            .child(format_timestamp(seg.start_ms)),
+                    )
+                    .child(
+                        div()
+                            .id(("segment-text", index))
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(14.5))
+                            .line_height(px(26.))
+                            .text_color(theme::ink())
+                            .child(content)
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .opacity(0.0)
+                            .group_hover(group, |style| style.opacity(1.0))
+                            .child(
+                                self.button(
+                                    ("copy-line", index),
+                                    "コピー",
+                                    true,
+                                    cx,
+                                    move |s, _, cx| s.copy(text.clone(), cx),
+                                )
+                                .h(px(22.))
+                                .px_2()
+                                .text_size(px(11.)),
+                            ),
+                    ),
+            )
+            .test_support()
+            .into_any_element()
     }
     fn export_panel(&self, cx: &Context<Self>) -> Div {
         let Some(op) = self.exports.operation() else {

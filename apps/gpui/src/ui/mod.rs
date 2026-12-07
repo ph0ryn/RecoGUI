@@ -21,6 +21,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use panes::TranscriptList;
 use reco_core::{ApplicationCore, api_types::*, application_core::error::CoreError};
 use std::{future::Future, time::Duration};
 use tokio::sync::mpsc::UnboundedSender;
@@ -188,7 +189,7 @@ pub(super) struct Desktop {
     models: Vec<CachedModelRevision>,
     devices: Vec<AudioInput>,
     format: ExportFormat,
-    scroll: ScrollHandle,
+    transcript_list: TranscriptList,
     starting: bool,
     closing: bool,
     open_picker: Option<&'static str>,
@@ -322,7 +323,7 @@ impl Desktop {
             models: vec![],
             devices: vec![],
             format: ExportFormat::TimestampedTxt,
-            scroll: ScrollHandle::new(),
+            transcript_list: TranscriptList::new(),
             starting: false,
             closing: false,
             open_picker: None,
@@ -489,7 +490,7 @@ impl Desktop {
                     && self.selected.first() == Some(session_id)
                     && self.at_bottom()
                 {
-                    self.scroll.scroll_to_bottom();
+                    self.transcript_list.scroll_to_bottom();
                 }
                 self.sessions.apply_event(e).map_err(|e| e.to_string())?;
                 if refresh {
@@ -505,7 +506,7 @@ impl Desktop {
         self.save()
     }
     fn at_bottom(&self) -> bool {
-        self.scroll.max_offset().y + self.scroll.offset().y <= px(80.)
+        self.transcript_list.at_bottom()
     }
     /// The integer percentage the transcript renders, capped below completion.
     fn progress_percent(&self, session_id: &str) -> u32 {

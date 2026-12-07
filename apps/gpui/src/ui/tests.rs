@@ -1,9 +1,10 @@
 use super::{Desktop, install_keys};
 use crate::{core_bridge::CoreBridge, paths::AppPaths, preferences::PreferenceStore};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions,
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, ScrollDelta, TestAppContext, Window,
+    WindowBounds, WindowOptions,
     component::WindowExt as _,
-    px, size,
+    point, px, size,
     test::{TestAppContextExt as _, TestWindowExt as _},
 };
 use std::time::Duration;
@@ -335,5 +336,145 @@ async fn clearing_the_history_search_runs_the_query_immediately(cx: &mut TestApp
             s.generation > generation,
             "clearing the search queries the unfiltered history immediately"
         );
+    });
+}
+
+/// Opens a window showing one completed session with `count` transcript segments.
+async fn open_transcript(
+    cx: &mut TestAppContext,
+    count: u32,
+) -> (tempfile::TempDir, AnyWindowHandle, Entity<Desktop>) {
+    let (dir, w, v) = open(cx).await;
+    let segments = (0..count)
+        .map(|i| {
+            serde_json::json!({
+                "index": i, "startMs": i * 1000, "endMs": (i + 1) * 1000,
+                "splitReason": "silence", "language": "ja", "text": format!("発言 {i} の本文"),
+            })
+        })
+        .collect::<Vec<_>>();
+    let detail = serde_json::from_value(serde_json::json!({
+        "id": "one", "title": "文字起こし", "status": "completed",
+        "startedAt": "2025-01-01T00:00:00Z", "durationMs": f64::from(count) * 1000.,
+        "inputKind": "file", "inputName": "test.wav", "detectedLanguages": ["ja"],
+        "model": {"repoId": "repo"}, "rowVersion": "1", "segmentCount": count,
+        "recognizedSegmentCount": count, "characterCount": count * 100,
+        "resumeMode": "none", "segments": segments,
+    }))
+    .unwrap();
+    v.update(cx, |s, cx| {
+        s.sessions.merge_detail(detail).unwrap();
+        s.selected = vec!["one".into()];
+        cx.notify()
+    });
+    (dir, w, v)
+}
+
+#[gpui_kit::test]
+async fn long_transcripts_render_only_the_visible_segments(cx: &mut TestAppContext) {
+    let (_dir, w, _v) = open_transcript(cx, 600).await;
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        // The list starts at the first segment and only builds the rows around the viewport.
+        assert!(w.find(("segment", 0usize)).bounds().size.width > px(0.));
+        assert!(
+            w.try_find(("segment", 599usize)).is_none(),
+            "segments far below the viewport must not be shaped"
+        );
+        // Scrolling moves the rendered rows along with the viewport.
+        w.scroll(
+            "segments",
+            ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            cx,
+        );
+        assert!(
+            w.try_find(("segment", 0usize)).is_none(),
+            "the first segment scrolls out of the built rows"
+        );
+        // Search filtering reuses the same list for the matching rows only.
+        w.click("transcript-search", cx);
+        w.input("発言 300 ", cx);
+        w.render_frame(cx);
+        w.find(("segment", 300usize)).bounds();
+        assert!(
+            w.try_find(("segment", 0usize)).is_none(),
+            "filtered-out segments are dropped from the list"
+        );
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+async fn live_segments_follow_a_reader_at_the_end(cx: &mut TestAppContext) {
+    let (_dir, w, v) = open_transcript(cx, 40).await;
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(
+            !v.read(cx).transcript_list.at_bottom(),
+            "a transcript opens at its first line"
+        );
+        for _ in 0..40 {
+            w.scroll(
+                "segments",
+                ScrollDelta::Pixels(point(px(0.), px(-240.))),
+                cx,
+            );
+        }
+        assert!(
+            v.read(cx).transcript_list.at_bottom(),
+            "scrolling to the end resumes following"
+        );
+        commit_segment(w, cx, v, 40);
+        w.render_frame(cx);
+        assert!(
+            w.try_find(("segment", 40usize)).is_some(),
+            "the committed segment stays in view"
+        );
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+async fn live_segments_leave_a_reader_scrolled_away_in_place(cx: &mut TestAppContext) {
+    let (_dir, w, v) = open_transcript(cx, 40).await;
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        commit_segment(w, cx, v, 40);
+        w.render_frame(cx);
+        assert!(
+            w.try_find(("segment", 40usize)).is_none(),
+            "a reader who scrolled away is not pulled back to the newest segment"
+        );
+        w.find(("segment", 0usize)).bounds();
+    })
+    .unwrap();
+}
+
+/// Applies the live event a running session emits for its next segment.
+fn commit_segment(w: &mut Window, cx: &mut App, view: Entity<Desktop>, index: u32) {
+    use reco_core::api_types::{AppEvent, SplitReason, TranscriptSegment};
+    let next = index + 1;
+    view.update(cx, |s, cx| {
+        s.apply(
+            AppEvent::SegmentCommitted {
+                sequence: next.to_string(),
+                session_id: "one".into(),
+                row_version: next.to_string(),
+                segment_count: next,
+                recognized_segment_count: next,
+                character_count: next * 100,
+                duration_ms: f64::from(next) * 1000.,
+                segment: TranscriptSegment {
+                    index,
+                    start_ms: f64::from(index) * 1000.,
+                    end_ms: f64::from(next) * 1000.,
+                    split_reason: SplitReason::Silence,
+                    language: "ja".into(),
+                    text: "追加の発言".into(),
+                },
+            },
+            w,
+            cx,
+        )
+        .unwrap();
+        cx.notify()
     });
 }
