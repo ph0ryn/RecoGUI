@@ -5,6 +5,7 @@ mod dialogs;
 mod panes;
 #[cfg(test)]
 mod tests;
+mod theme;
 use crate::{
     core_bridge::CoreBridge,
     preferences::{PreferenceStore, UiPreferences},
@@ -13,8 +14,7 @@ use crate::{
 use gpui_kit::{
     base::StyledExt as _,
     component::{
-        ActiveTheme as _, Disableable as _, WindowExt as _,
-        button::Button,
+        WindowExt as _,
         input::{Input, InputEvent, InputState},
         resizable::{h_resizable, resizable_panel},
     },
@@ -63,14 +63,36 @@ impl Render for Startup {
         match self {
             Self::Ready(view) => view.clone().into_any_element(),
             Self::Pending => div()
-                .p_4()
+                .size_full()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .bg(theme::panel())
+                .text_sm()
+                .text_color(theme::muted())
                 .child("RecoGUI · エンジンを起動しています…")
                 .into_any_element(),
             Self::Failed(e) => div()
-                .p_4()
+                .size_full()
                 .v_flex()
-                .child("RecoGUI · エンジンを起動できませんでした")
-                .child(e.clone())
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .bg(theme::panel())
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(theme::danger())
+                        .child("RecoGUI · エンジンを起動できませんでした"),
+                )
+                .child(
+                    div()
+                        .max_w(px(480.))
+                        .text_xs()
+                        .text_color(theme::muted())
+                        .child(e.clone()),
+                )
                 .into_any_element(),
         }
     }
@@ -90,6 +112,7 @@ actions!(
     ]
 );
 pub(super) fn install_keys(cx: &mut App) {
+    theme::install(cx);
     let context = Some("RecoGUI");
     cx.bind_keys([
         KeyBinding::new("cmd-n", Record, context),
@@ -163,6 +186,7 @@ pub(super) struct Desktop {
     scroll: ScrollHandle,
     starting: bool,
     closing: bool,
+    open_picker: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
     _pump: Task<()>,
 }
@@ -255,6 +279,7 @@ impl Desktop {
             scroll: ScrollHandle::new(),
             starting: false,
             closing: false,
+            open_picker: None,
             _subscriptions: subs,
             _pump: pump,
         };

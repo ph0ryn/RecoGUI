@@ -9,7 +9,8 @@ pub mod system_sleep;
 mod ui;
 
 use gpui_kit::{
-    AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, point, px,
+    size,
 };
 use thiserror::Error;
 
@@ -33,7 +34,7 @@ pub fn run() -> Result<(), StartupError> {
         }
     };
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             ui::install_keys(cx);
@@ -46,7 +47,8 @@ pub fn run() -> Result<(), StartupError> {
                 window_min_size: Some(size(px(860.), px(600.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("RecoGUI".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(14.), px(16.))),
                 }),
                 ..Default::default()
             };

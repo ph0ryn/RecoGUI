@@ -152,3 +152,42 @@ async fn force_close_dialog_can_be_canceled(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+#[gpui_kit::test]
+async fn long_transcript_wraps_inside_the_reading_column(cx: &mut TestAppContext) {
+    let (_dir, w, v) = open(cx).await;
+    let long = "これは折り返しを確認するための非常に長い日本語の文字起こし本文です。".repeat(6);
+    let detail = serde_json::from_value(serde_json::json!({
+        "id": "one", "title": "長文のテスト", "status": "completed", "startedAt": "2025-01-01T00:00:00Z",
+        "durationMs": 2000, "inputKind": "file", "inputName": "test.wav", "detectedLanguages": ["ja"],
+        "model": {"repoId": "repo"}, "rowVersion": "1", "segmentCount": 1, "recognizedSegmentCount": 1,
+        "characterCount": 300, "resumeMode": "none", "segments": [
+            {"index":0,"startMs":0,"endMs":2000,"splitReason":"silence","language":"ja","text":long}
+        ]
+    }))
+    .unwrap();
+    v.update(cx, |s, cx| {
+        s.sessions.merge_detail(detail).unwrap();
+        s.selected = vec!["one".into()];
+        cx.notify()
+    });
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        let viewport = w.find("segments").bounds();
+        let row = w.find(("segment", 0usize)).bounds();
+        let text = w.find(("segment-text", 0usize)).bounds();
+        let copy = w.find(("copy-line", 0usize)).bounds();
+        assert!(
+            row.origin.x + row.size.width <= viewport.origin.x + viewport.size.width + px(1.),
+            "the transcript row must not overflow its scroll container"
+        );
+        assert!(
+            text.size.width > px(200.) && text.size.width < row.size.width,
+            "the body must take the available width instead of its full unwrapped text width"
+        );
+        assert!(
+            copy.origin.x + copy.size.width <= viewport.origin.x + viewport.size.width + px(1.),
+            "the per-line copy button must stay inside the reading column"
+        );
+    })
+    .unwrap();
+}

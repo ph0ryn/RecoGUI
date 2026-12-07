@@ -1,8 +1,10 @@
 use super::{
     commands::{Mutation, QueueAction},
-    dialogs::DialogKind,
-    *,
+    dialogs::{DialogKind, Tone},
+    theme, *,
 };
+use gpui_kit::base::{ObservedElement, TestSupportExt as _};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::BTreeMap;
 
 fn local_time(t: time::OffsetDateTime) -> time::OffsetDateTime {
@@ -18,6 +20,16 @@ fn local_time(t: time::OffsetDateTime) -> time::OffsetDateTime {
     #[cfg(not(target_os = "macos"))]
     {
         t
+    }
+}
+
+/// A status marker and its color, matching the history row hierarchy.
+fn status_marker(status: SessionStatus) -> (&'static str, Hsla) {
+    match status {
+        SessionStatus::Running => ("●", theme::signal()),
+        SessionStatus::Completed => ("✓", theme::success()),
+        SessionStatus::Failed | SessionStatus::Abandoned => ("!", theme::danger()),
+        _ => ("·", theme::muted()),
     }
 }
 
@@ -74,11 +86,12 @@ impl Desktop {
         id: impl Into<ElementId>,
         label: &'static str,
         enabled: bool,
+        tone: Tone,
         action: QueueAction,
         cx: &Context<Self>,
-    ) -> Button {
+    ) -> ObservedElement<Stateful<Div>> {
         let revision = self.queue.revision().to_owned();
-        self.button(id, label, enabled, cx, move |s, _, cx| {
+        self.tone_button(id, label, enabled, tone, cx, move |s, _, cx| {
             if s.queue.revision() == revision {
                 s.queue_action(action.clone(), cx);
             } else {
@@ -87,68 +100,121 @@ impl Desktop {
                     Some("処理キューが更新されました。内容を確認して再度操作してください。".into());
             }
         })
+        .h(px(22.))
+        .px_2()
+        .text_size(px(11.))
     }
     fn queue_panel(&self, cx: &Context<Self>) -> Div {
-        let mut d = div().v_flex().gap_1();
         if self.queue.items().is_empty() {
-            return d;
+            return div();
         }
+        let mut d = div()
+            .v_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .bg(theme::panel())
+            .border_b_1()
+            .border_color(theme::line());
         let auto = self.queue.auto_advance_enabled();
-        d = d
-            .child(format!("処理キュー · {}件", self.queue.items().len()))
-            .child(
-                div()
-                    .h_flex()
-                    .child(
-                        self.queue_button(
+        let toggle_enabled = auto
+            || (!self.running()
+                && self
+                    .queue
+                    .items()
+                    .iter()
+                    .any(|i| matches!(i.status, QueueItemStatus::Pending)));
+        d = d.child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(theme::muted())
+                        .child(format!("処理キュー · {}件", self.queue.items().len())),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(self.queue_button(
                             "queue-toggle",
                             if auto {
                                 "自動進行を停止"
                             } else {
                                 "キューを開始"
                             },
-                            auto || (!self.running()
-                                && self
-                                    .queue
-                                    .items()
-                                    .iter()
-                                    .any(|i| matches!(i.status, QueueItemStatus::Pending))),
+                            toggle_enabled,
+                            Tone::Subtle,
                             QueueAction::Toggle,
                             cx,
-                        ),
-                    )
-                    .child(self.queue_button(
-                        "queue-clear",
-                        "全クリア",
-                        true,
-                        QueueAction::Clear,
-                        cx,
-                    )),
-            );
-        let mut rows = div().id("queue-rows").max_h(px(180.)).overflow_y_scroll();
+                        ))
+                        .child(self.queue_button(
+                            "queue-clear",
+                            "全クリア",
+                            true,
+                            Tone::Ghost,
+                            QueueAction::Clear,
+                            cx,
+                        )),
+                ),
+        );
+        let mut rows = div()
+            .id("queue-rows")
+            .v_flex()
+            .gap_1()
+            .max_h(px(160.))
+            .overflow_y_scroll();
         for (i, item) in self.queue.items().iter().enumerate() {
             let id = item.id.clone();
+            let (status, color) = match item.status {
+                QueueItemStatus::Pending => ("待機中".to_string(), theme::muted()),
+                QueueItemStatus::Invalid => (
+                    format!(
+                        "無効: {}",
+                        item.error
+                            .as_ref()
+                            .map(|e| e.message.as_str())
+                            .unwrap_or("")
+                    ),
+                    theme::danger(),
+                ),
+            };
             rows = rows.child(
                 div()
-                    .v_flex()
-                    .child(item.display_name.clone())
-                    .child(match item.status {
-                        QueueItemStatus::Pending => "待機中".into(),
-                        QueueItemStatus::Invalid => format!(
-                            "無効: {}",
-                            item.error
-                                .as_ref()
-                                .map(|e| e.message.as_str())
-                                .unwrap_or("")
-                        ),
-                    })
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme::ink())
+                                    .truncate()
+                                    .child(item.display_name.clone()),
+                            )
+                            .child(div().text_xs().text_color(color).truncate().child(status)),
+                    )
                     .child(
                         div()
                             .h_flex()
+                            .items_center()
+                            .gap_1()
                             .child(self.queue_button(
                                 ("up", i),
                                 "↑",
                                 i > 0,
+                                Tone::Ghost,
                                 QueueAction::Move(i, i.saturating_sub(1)),
                                 cx,
                             ))
@@ -156,6 +222,7 @@ impl Desktop {
                                 ("down", i),
                                 "↓",
                                 i + 1 < self.queue.items().len(),
+                                Tone::Ghost,
                                 QueueAction::Move(i, i + 1),
                                 cx,
                             ))
@@ -163,6 +230,7 @@ impl Desktop {
                                 ("remove", i),
                                 "削除",
                                 true,
+                                Tone::Ghost,
                                 QueueAction::Remove(id),
                                 cx,
                             )),
@@ -171,134 +239,498 @@ impl Desktop {
         }
         d.child(rows)
     }
+    /// The integrated title bar for the left pane: the brand mark on the left,
+    /// the engine state on the right, and room for the macOS traffic lights.
+    fn top_bar(&self) -> Div {
+        let (engine, dot) = if self.fatal.is_some() {
+            ("ENGINE OFFLINE", theme::danger())
+        } else if self.ready {
+            ("ENGINE READY", theme::success())
+        } else {
+            ("ENGINE STARTING", theme::muted())
+        };
+        div()
+            .h(px(48.))
+            .w_full()
+            .pl(px(84.))
+            .pr_3()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .bg(theme::panel_alt())
+            .border_b_1()
+            .border_color(theme::line_dark())
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .h(px(18.))
+                            .child(div().w(px(3.)).h(px(7.)).bg(theme::ink()))
+                            .child(div().w(px(3.)).h(px(15.)).bg(theme::ink()))
+                            .child(div().w(px(3.)).h(px(10.)).bg(theme::ink())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_bold()
+                            .text_color(theme::ink())
+                            .child("RECO"),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(dot))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(theme::muted())
+                            .child(engine),
+                    ),
+            )
+    }
+    fn date_heading(label: &str) -> Div {
+        div()
+            .h(px(28.))
+            .w_full()
+            .px_4()
+            .h_flex()
+            .items_center()
+            .bg(theme::panel_alt())
+            .border_b_1()
+            .border_color(theme::line())
+            .text_xs()
+            .font_medium()
+            .text_color(theme::muted())
+            .child(label.to_string())
+    }
+    fn history_row(
+        &self,
+        index: usize,
+        id: &str,
+        cx: &Context<Self>,
+    ) -> ObservedElement<Stateful<Div>> {
+        let Some(entity) = self.sessions.get(id) else {
+            return div().id(("history-row", index)).test_support();
+        };
+        let selected = self.selected.contains(&id.to_string());
+        let v = &entity.summary;
+        let started = parse_timestamp(&v.started_at)
+            .map(|t| format_date(local_time(t)))
+            .unwrap_or_else(|_| v.started_at.clone());
+        let (marker, marker_color) = status_marker(v.status);
+        let id = id.to_string();
+        div()
+            .id(("history-row", index))
+            .h_flex()
+            .items_stretch()
+            .w_full()
+            .cursor_pointer()
+            .bg(if selected {
+                theme::select()
+            } else {
+                theme::panel_alt()
+            })
+            .border_b_1()
+            .border_color(theme::line())
+            .when(!selected, |row| row.hover(|style| style.bg(theme::hover())))
+            .child(div().w(px(3.)).flex_shrink_0().bg(if selected {
+                theme::ink()
+            } else {
+                theme::transparent()
+            }))
+            .child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .px_4()
+                    .py_3()
+                    .gap_1()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_2()
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(theme::ink())
+                                    .child(v.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(theme::muted())
+                                    .child(started),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_3()
+                            .mt_1()
+                            .text_xs()
+                            .text_color(theme::muted())
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_color(marker_color)
+                                    .child(marker)
+                                    .child(status_label(v.status)),
+                            )
+                            .child(input_kind_label(v.input_kind))
+                            .child(format_duration(v.duration_ms)),
+                    ),
+            )
+            .on_click(cx.listener(move |s, event: &ClickEvent, w, cx| {
+                s.select(id.clone(), event.modifiers(), w, cx)
+            }))
+            .test_support()
+    }
+    fn record_button(&self, cx: &Context<Self>) -> ObservedElement<Stateful<Div>> {
+        let mut button = div()
+            .id("new")
+            .absolute()
+            .bottom(px(46.))
+            .right(px(20.))
+            .w(px(52.))
+            .h(px(52.))
+            .rounded_full()
+            .bg(theme::signal())
+            .border_2()
+            .border_color(theme::white())
+            .shadow_lg()
+            .h_flex()
+            .items_center()
+            .justify_center();
+        if self.ready {
+            button = button
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.9))
+                .on_click(cx.listener(|s, _, w, cx| s.dialog(DialogKind::New, w, cx)));
+        } else {
+            button = button.opacity(0.5);
+        }
+        button
+            .child(
+                div()
+                    .w(px(14.))
+                    .h(px(14.))
+                    .rounded_full()
+                    .bg(theme::white()),
+            )
+            .test_support()
+    }
+    fn footer(&self) -> Div {
+        let mic = match &self.preferences.default_input_device_id {
+            None => "システムの既定".to_string(),
+            Some(id) => self
+                .devices
+                .iter()
+                .find(|d| &d.id == id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "選択中のデバイス".into()),
+        };
+        let model = match self.model.as_ref().map(|m| m.status) {
+            Some(ModelStatus::Unselected) => "モデル未選択",
+            Some(ModelStatus::Error) => "モデルエラー",
+            Some(ModelStatus::Unavailable) => "モデル利用不可",
+            _ => "",
+        };
+        let mut line = format!("マイク: {mic}");
+        if !model.is_empty() {
+            line.push_str(" · ");
+            line.push_str(model);
+        }
+        div()
+            .h(px(34.))
+            .w_full()
+            .flex_shrink_0()
+            .px_4()
+            .h_flex()
+            .items_center()
+            .gap_1p5()
+            .border_t_1()
+            .border_color(theme::line())
+            .text_xs()
+            .text_color(theme::muted())
+            .child(
+                gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Mic)
+                    .size(px(13.))
+                    .flex_shrink_0()
+                    .text_color(theme::muted()),
+            )
+            .child(div().min_w_0().truncate().child(line))
+    }
     fn history_pane(&self, cx: &Context<Self>) -> Div {
         let ids = self.ordered_ids();
         let mut d = div()
             .v_flex()
             .size_full()
-            .gap_2()
-            .p_3()
-            .child(self.queue_panel(cx))
-            .child("履歴")
+            .min_w_0()
+            .relative()
+            .bg(theme::panel_alt())
+            .border_r_1()
+            .border_color(theme::line_dark())
+            .child(self.top_bar())
             .child(
-                Input::new(&self.search)
-                    .id("history-search")
-                    .cleanable(true),
-            )
-            .child(self.button(
-                "filters",
-                "フィルタ・並び順",
-                true,
-                cx,
-                |s, w, cx| s.dialog(DialogKind::Filters, w, cx),
-            ));
+                div()
+                    .h(px(48.))
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme::line())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(32.))
+                            .px_2()
+                            .h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .bg(theme::panel())
+                            .border_1()
+                            .border_color(theme::line())
+                            .rounded(theme::RADIUS_MD)
+                            .child(
+                                gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Search)
+                                    .size(px(14.))
+                                    .flex_shrink_0()
+                                    .text_color(theme::muted()),
+                            )
+                            .child(
+                                Input::new(&self.search)
+                                    .id("history-search")
+                                    .cleanable(true)
+                                    .appearance(false)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm(),
+                            ),
+                    )
+                    .child(
+                        self.tone_icon_button(
+                            "filters",
+                            gpui_kit::assets::IconName::Funnel,
+                            None,
+                            "フィルタ・並び順",
+                            true,
+                            if self.default_query() {
+                                Tone::Subtle
+                            } else {
+                                Tone::Strong
+                            },
+                            cx,
+                            |s, w, cx| s.dialog(DialogKind::Filters, w, cx),
+                        )
+                        .h(px(32.))
+                        .w(px(32.)),
+                    )
+                    .child(
+                        self.tone_icon_button(
+                            "settings",
+                            gpui_kit::assets::IconName::Settings,
+                            None,
+                            "設定",
+                            true,
+                            Tone::Subtle,
+                            cx,
+                            Self::settings,
+                        )
+                        .h(px(32.))
+                        .w(px(32.)),
+                    ),
+            );
+        d = d.child(self.queue_panel(cx));
         if ids.is_empty() {
-            return d.child(if self.default_query() {
+            let message = if !self.ready {
+                "履歴を読み込んでいます…"
+            } else if self.default_query() {
                 "履歴はまだありません"
             } else {
                 "条件に一致する履歴はありません"
-            });
-        }
-        let today = local_time(time::OffsetDateTime::now_utc());
-        let group = |s: &Self, id: &str| -> String {
-            if s.default_query() && s.sessions.active_session_id() == Some(id) {
-                return "処理中".into();
-            }
-            if matches!(s.query.sort, HistorySort::Longest) {
-                return "長い順".into();
-            }
-            s.sessions
-                .get(id)
-                .and_then(|e| parse_timestamp(&e.summary.started_at).ok())
-                .map(|t| day_group(local_time(t), today))
-                .unwrap_or_else(|| "日時不明".into())
-        };
-        let mut last = String::new();
-        let rows: Vec<_> = ids
-            .into_iter()
-            .map(|id| {
+            };
+            d = d.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .child(message),
+            );
+        } else {
+            let today = local_time(time::OffsetDateTime::now_utc());
+            let group = |s: &Self, id: &str| -> String {
+                if s.default_query() && s.sessions.active_session_id() == Some(id) {
+                    return "処理中".into();
+                }
+                if matches!(s.query.sort, HistorySort::Longest) {
+                    return "長い順".into();
+                }
+                s.sessions
+                    .get(id)
+                    .and_then(|e| parse_timestamp(&e.summary.started_at).ok())
+                    .map(|t| day_group(local_time(t), today))
+                    .unwrap_or_else(|| "日時不明".into())
+            };
+            let mut list = div()
+                .id("history-list")
+                .v_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            let mut last = String::new();
+            for (index, id) in ids.into_iter().enumerate() {
                 let heading = group(self, &id);
-                let first = last != heading;
-                last = heading.clone();
-                (id, first.then_some(heading))
-            })
-            .collect();
-        let list = uniform_list(
-            "history-list",
-            rows.len(),
-            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .filter_map(|i| {
-                        let (id, label) = &rows[i];
-                        let e = s.sessions.get(id)?;
-                        let v = &e.summary;
-                        let id = id.clone();
-                        let date = parse_timestamp(&v.started_at)
-                            .map(|t| format_date(local_time(t)))
-                            .unwrap_or_else(|_| v.started_at.clone());
-                        let mut row = div()
-                            .id(("history-row", i))
-                            .v_flex()
-                            .h(px(110.))
-                            .p_1()
-                            .overflow_hidden()
-                            .cursor_pointer();
-                        if s.selected.contains(&id) {
-                            row = row.bg(cx.theme().secondary)
-                        }
-                        Some(
-                            row.child(label.clone().unwrap_or_default())
-                                .child(v.title.clone())
-                                .child(format!(
-                                    "{} · {} · {}",
-                                    status_label(v.status),
-                                    input_kind_label(v.input_kind),
-                                    format_duration(v.duration_ms)
-                                ))
-                                .child(date)
-                                .child(v.snippet.clone().unwrap_or_default())
-                                .on_click(cx.listener(move |s, event: &ClickEvent, w, cx| {
-                                    s.select(id.clone(), event.modifiers(), w, cx)
-                                })),
-                        )
-                    })
-                    .collect()
-            }),
-        )
-        .flex_1();
-        d = d.child(list);
-        if self.next.is_some() {
-            d = d.child(self.button("more", "さらに読み込む", true, cx, |s, _, cx| {
-                s.history(true, cx)
-            }))
+                if heading != last {
+                    list = list.child(Self::date_heading(&heading));
+                    last = heading;
+                }
+                list = list.child(self.history_row(index, &id, cx));
+            }
+            d = d.child(list);
+            if self.next.is_some() {
+                d = d.child(
+                    // Leave room for the record button floating over this row.
+                    div().p_3().pr(px(76.)).child(
+                        self.button("more", "さらに読み込む", true, cx, |s, _, cx| {
+                            s.history(true, cx)
+                        })
+                        .w_full(),
+                    ),
+                );
+            }
         }
-        d
+        d.child(self.footer()).child(self.record_button(cx))
+    }
+    /// A centered message card, used by empty, loading, and error states.
+    fn centered_card(&self) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+    }
+    fn empty_card(&self, title: &'static str, body: &'static str) -> Div {
+        div()
+            .v_flex()
+            .w_full()
+            .max_w(px(420.))
+            .gap_3()
+            .p_6()
+            .rounded(theme::RADIUS_LG)
+            .border_1()
+            .border_color(theme::line())
+            .bg(theme::panel_alt())
+            .child(
+                div()
+                    .text_lg()
+                    .font_semibold()
+                    .text_color(theme::ink())
+                    .child(title),
+            )
+            .child(div().text_sm().text_color(theme::muted()).child(body))
+    }
+    fn header_button(
+        &self,
+        id: impl Into<ElementId>,
+        label: &'static str,
+        enabled: bool,
+        tone: Tone,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> ObservedElement<Stateful<Div>> {
+        self.tone_button(id, label, enabled, tone, cx, act)
+            .h(px(26.))
+            .px_2p5()
+            .text_size(px(11.5))
     }
     fn detail_pane(&self, cx: &Context<Self>) -> Div {
-        let mut d = div().v_flex().size_full().gap_2().p_4();
+        let mut d = div()
+            .v_flex()
+            .size_full()
+            .min_w_0()
+            .h_full()
+            .bg(theme::panel());
         if let Some(e) = &self.fatal {
-            return d.child("エンジンを利用できません").child(e.clone());
+            return d.child(
+                self.centered_card().child(
+                    self.empty_card("エンジンを利用できません", "アプリを再起動してください。")
+                        .child(div().text_xs().text_color(theme::danger()).child(e.clone())),
+                ),
+            );
         }
         if !self.ready {
-            return d.child("履歴とエンジン状態を読み込んでいます…");
+            return d.child(
+                self.centered_card()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .child("履歴とエンジン状態を読み込んでいます…"),
+            );
         }
         if self.selected.is_empty() {
-            return d
-                .child("履歴を選ぶか、新しい文字起こしを始めてください。")
-                .child(self.button(
-                    "empty-new",
-                    "新規文字起こしを開始",
-                    true,
-                    cx,
-                    |s, w, cx| s.dialog(DialogKind::New, w, cx),
-                ));
+            return d.child(
+                self.centered_card().child(
+                    self.empty_card(
+                        "文字起こしを始めましょう",
+                        "左の赤い録音ボタンから、マイク・デスクトップ音声・音声ファイルの文字起こしを開始できます。",
+                    )
+                    .child(
+                        self.tone_button(
+                            "empty-new",
+                            "新規文字起こしを開始",
+                            true,
+                            Tone::Primary,
+                            cx,
+                            |s, w, cx| s.dialog(DialogKind::New, w, cx),
+                        )
+                        .h(px(32.))
+                        .mt_1(),
+                    ),
+                ),
+            );
         }
         let delete = self.selected.iter().all(|id| {
             self.sessions
                 .get(id)
                 .is_some_and(|e| can_delete(e.summary.status))
         });
-        let mut actions = div().h_flex().flex_wrap().gap_1();
         if self.selected.len() > 1 {
             let mut counts = BTreeMap::new();
             let mut total = 0.;
@@ -306,78 +738,130 @@ impl Desktop {
                 total += e.summary.duration_ms;
                 *counts.entry(status_label(e.summary.status)).or_insert(0) += 1;
             }
-            return d
-                .child(format!(
-                    "{}件を選択 · 合計 {}",
-                    self.selected.len(),
-                    format_duration(total)
-                ))
-                .children(counts.into_iter().map(|(k, v)| format!("{k}: {v}件")))
-                .child(
-                    self.button("bulk-export", "まとめてExport", true, cx, |s, w, cx| {
-                        s.export_dialog(w, cx)
-                    }),
-                )
-                .child(self.button(
-                    "bulk-delete",
-                    "一括完全削除…",
-                    delete,
-                    cx,
-                    |s, w, cx| s.delete_dialog(w, cx),
-                ))
-                .child(self.button("deselect", "選択を解除", true, cx, |s, _, _| {
-                    s.selected.clear();
-                    s.anchor = None;
-                    s.persist_selection()
-                }));
+            let summary = counts
+                .into_iter()
+                .map(|(label, count)| format!("{label} {count}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            return d.child(
+                self.centered_card().child(
+                    div()
+                        .v_flex()
+                        .w_full()
+                        .max_w(px(460.))
+                        .gap_3()
+                        .p_6()
+                        .rounded(theme::RADIUS_LG)
+                        .border_1()
+                        .border_color(theme::line())
+                        .bg(theme::panel_alt())
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .font_semibold()
+                                .text_color(theme::ink())
+                                .child(format!("{}件を選択中", self.selected.len())),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme::muted())
+                                .child(format!("合計 {}", format_duration(total))),
+                        )
+                        .child(div().text_xs().text_color(theme::muted()).child(summary))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_wrap()
+                                .mt_1()
+                                .child(
+                                    self.tone_button(
+                                        "bulk-export",
+                                        "まとめてExport",
+                                        true,
+                                        Tone::Primary,
+                                        cx,
+                                        |s, w, cx| s.export_dialog(w, cx),
+                                    )
+                                    .h(px(32.)),
+                                )
+                                .child(
+                                    self.tone_button(
+                                        "bulk-delete",
+                                        "一括完全削除…",
+                                        delete,
+                                        Tone::Danger,
+                                        cx,
+                                        |s, w, cx| s.delete_dialog(w, cx),
+                                    )
+                                    .h(px(32.)),
+                                )
+                                .child(
+                                    self.tone_button(
+                                        "deselect",
+                                        "選択を解除",
+                                        true,
+                                        Tone::Ghost,
+                                        cx,
+                                        |s, _, _| {
+                                            s.selected.clear();
+                                            s.anchor = None;
+                                            s.persist_selection()
+                                        },
+                                    )
+                                    .h(px(32.)),
+                                ),
+                        ),
+                ),
+            );
         }
         let Some(entity) = self.single() else {
-            return d.child("詳細を読み込んでいます…");
+            return d.child(
+                self.centered_card()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .child("詳細を読み込んでいます…"),
+            );
         };
         let v = &entity.summary;
         let active = self.sessions.active_session_id() == Some(&v.id);
         let live = is_live_input(v.input_kind);
-        let pct = if live {
+        let progress = if live || matches!(v.status, SessionStatus::Completed) {
             String::new()
         } else {
             format!(
-                " · 進捗 {}%",
-                if matches!(v.status, SessionStatus::Completed) {
-                    100
-                } else {
-                    (self.sessions.progress(&v.id).unwrap_or(0.) * 100.).min(99.) as u32
-                }
+                " / 進捗 {}%",
+                (self.sessions.progress(&v.id).unwrap_or(0.) * 100.).min(99.) as u32
             )
         };
         let lang = v
             .requested_language
             .clone()
             .unwrap_or_else(|| format!("自動 {}", v.detected_languages.join(", ")));
-        d = d
-            .child(div().text_xl().child(v.title.clone()))
-            .child(format!(
-                "{} · {} · {} · {}セグメント{pct}",
-                status_label(v.status),
-                lang,
-                v.model.repo_id,
-                v.segment_count
-            ));
+        let meta = format!(
+            "{}  /  {}  /  {}セグメント{}",
+            lang, v.model.repo_id, v.segment_count, progress
+        );
+        let mut header_actions = div().h_flex().items_center().gap_2().flex_shrink_0();
         if active
             && matches!(
                 v.status,
                 SessionStatus::Running | SessionStatus::Preparing | SessionStatus::Pausing
             )
         {
-            actions = actions.child(self.button(
+            header_actions = header_actions.child(self.header_button(
                 "pause",
                 "一時停止",
                 !matches!(v.status, SessionStatus::Pausing),
+                Tone::Subtle,
                 cx,
                 |s, _, cx| s.mutate(Mutation::Pause, cx),
-            ))
+            ));
         }
         if can_resume(entity) {
-            actions = actions.child(self.button(
+            header_actions = header_actions.child(self.header_button(
                 "resume",
                 if matches!(v.status, SessionStatus::Failed) {
                     "再試行"
@@ -385,9 +869,10 @@ impl Desktop {
                     "再開"
                 },
                 !self.running(),
+                Tone::Primary,
                 cx,
                 |s, _, cx| s.mutate(Mutation::Resume, cx),
-            ))
+            ));
         }
         if live
             && matches!(
@@ -399,36 +884,23 @@ impl Desktop {
                     | SessionStatus::Stopping
             )
         {
-            actions = actions.child(self.button(
+            header_actions = header_actions.child(self.header_button(
                 "stop",
                 "録音完了",
                 !matches!(v.status, SessionStatus::Pausing | SessionStatus::Stopping),
+                Tone::Primary,
                 cx,
                 |s, _, cx| s.mutate(Mutation::Stop, cx),
-            ))
+            ));
         }
-        actions = actions
-            .child(self.button(
-                "rename",
-                "タイトルを変更…",
-                true,
-                cx,
-                |s, w, cx| {
-                    if let Some(v) = s.single().map(|e| &e.summary) {
-                        let kind = DialogKind::Rename(SessionVersion {
-                            session_id: v.id.clone(),
-                            expected_row_version: v.row_version.clone(),
-                        });
-                        let title = v.title.clone();
-                        s.rename.update(cx, |i, cx| i.set_value(title, w, cx));
-                        s.dialog(kind, w, cx)
-                    }
-                },
-            ))
-            .child(self.button(
+        header_actions = header_actions
+            .child(self.tone_icon_button(
                 "copy-transcript",
+                gpui_kit::assets::IconName::Copy,
+                Some("コピー"),
                 "全文コピー",
                 entity.segments_loaded,
+                Tone::Neutral,
                 cx,
                 |s, _, cx| {
                     let q = s.transcript.read(cx).value();
@@ -444,84 +916,206 @@ impl Desktop {
                     }
                 },
             ))
-            .child(self.button("export", "Export…", true, cx, |s, w, cx| {
-                s.export_dialog(w, cx)
-            }))
-            .child(self.button("delete", "完全削除…", delete, cx, |s, w, cx| {
-                s.delete_dialog(w, cx)
-            }));
-        d = d.child(actions).child(
-            Input::new(&self.transcript)
-                .id("transcript-search")
-                .cleanable(true),
-        );
-        if let Some(e) = &v.error {
-            d = d.child(format!(
-                "{} · {}",
-                e.message,
-                if can_resume(entity) {
-                    "保存した位置から再試行できます。"
-                } else {
-                    "この録音は再試行できません。"
-                }
+            .child(self.tone_icon_button(
+                "export",
+                gpui_kit::assets::IconName::Upload,
+                Some("Export"),
+                "Export",
+                true,
+                Tone::Neutral,
+                cx,
+                |s, w, cx| s.export_dialog(w, cx),
             ))
-        }
-        if matches!(v.status, SessionStatus::Preparing) {
-            d = d.child("音声入力を準備しています…")
-        }
-        let q = self.transcript.read(cx).value();
-        let mut rows = div()
-            .id("segments")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll);
-        let mut count = 0;
-        for seg in entity
+            .child(self.tone_icon_button(
+                "delete",
+                gpui_kit::assets::IconName::Trash,
+                None,
+                "完全削除",
+                delete,
+                Tone::Danger,
+                cx,
+                |s, w, cx| s.delete_dialog(w, cx),
+            ));
+        d = d.child(
+            div()
+                .h(px(56.))
+                .w_full()
+                .px_6()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(20.))
+                                .font_bold()
+                                .text_color(theme::ink())
+                                .child(v.title.clone()),
+                        )
+                        .child(self.tone_icon_button(
+                            "rename",
+                            gpui_kit::assets::IconName::Pencil,
+                            None,
+                            "タイトルを変更",
+                            true,
+                            Tone::Ghost,
+                            cx,
+                            |s, w, cx| {
+                                if let Some(v) = s.single().map(|e| &e.summary) {
+                                    let kind = DialogKind::Rename(SessionVersion {
+                                        session_id: v.id.clone(),
+                                        expected_row_version: v.row_version.clone(),
+                                    });
+                                    let title = v.title.clone();
+                                    s.rename.update(cx, |i, cx| i.set_value(title, w, cx));
+                                    s.dialog(kind, w, cx)
+                                }
+                            },
+                        )),
+                )
+                .child(header_actions),
+        );
+        let q = self.transcript.read(cx).value().to_string();
+        let matching = entity
             .segments
             .iter()
             .filter(|seg| seg.text.contains(q.as_str()))
-        {
-            count += 1;
-            let text = seg.text.clone();
-            let mut content = StyledText::new(text.clone());
-            if !q.is_empty() {
-                content = content.with_highlights(text.match_indices(q.as_str()).map(
-                    |(start, matched)| {
-                        (
-                            start..start + matched.len(),
-                            HighlightStyle {
-                                font_weight: Some(FontWeight::BOLD),
-                                background_color: Some(cx.theme().secondary),
-                                ..Default::default()
-                            },
+            .collect::<Vec<_>>();
+        d = d.child(
+            div()
+                .h(px(40.))
+                .w_full()
+                .h_flex()
+                .items_center()
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .px_6()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(theme::muted())
+                        .child(div().truncate().child(meta)),
+                )
+                .child(
+                    div()
+                        .w(px(260.))
+                        .flex_shrink_0()
+                        .h_full()
+                        .px_3()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .border_l_1()
+                        .border_color(theme::line())
+                        .when(!q.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(if matching.is_empty() {
+                                        theme::danger()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .child(format!("{}件", matching.len())),
+                            )
+                        })
+                        .child(
+                            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Search)
+                                .size(px(14.))
+                                .flex_shrink_0()
+                                .text_color(theme::muted()),
                         )
-                    },
-                ));
-            }
-            let line = div().flex_1().child(content);
-            rows = rows.child(
+                        .child(
+                            Input::new(&self.transcript)
+                                .id("transcript-search")
+                                .cleanable(true)
+                                .appearance(false)
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(30.))
+                                .text_sm(),
+                        ),
+                ),
+        );
+        if let Some(e) = &v.error {
+            d = d.child(
                 div()
-                    .h_flex()
-                    .items_start()
-                    .gap_2()
-                    .p_1()
-                    .child(format_timestamp(seg.start_ms))
-                    .child(line)
-                    .child(self.button(
-                        ("copy-line", seg.index as usize),
-                        "コピー",
-                        true,
-                        cx,
-                        move |s, _, cx| s.copy(text.clone(), cx),
+                    .v_flex()
+                    .gap_1()
+                    .mx_6()
+                    .mt_4()
+                    .p_3()
+                    .rounded(theme::RADIUS_MD)
+                    .border_1()
+                    .border_color(theme::danger().alpha(0.35))
+                    .bg(theme::danger().alpha(0.06))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(theme::danger())
+                            .child(e.message.clone()),
+                    )
+                    .child(div().text_xs().text_color(theme::muted()).child(
+                        if can_resume(entity) {
+                            "保存した位置から再試行できます。"
+                        } else {
+                            "この録音は再試行できません。"
+                        },
                     )),
             )
         }
-        if !q.is_empty() {
-            d = d.child(format!("{count}件の一致"))
+        if matches!(v.status, SessionStatus::Preparing) {
+            d = d.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .mx_6()
+                    .mt_4()
+                    .px_3()
+                    .py_2()
+                    .rounded(theme::RADIUS_MD)
+                    .border_1()
+                    .border_color(theme::line())
+                    .bg(theme::panel_alt())
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(theme::signal()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::muted())
+                            .child("音声入力を準備しています…"),
+                    ),
+            )
         }
-        if count == 0 {
-            rows = rows.child(if !q.is_empty() {
+        let mut transcript = div()
+            .v_flex()
+            .w_full()
+            .max_w(px(820.))
+            .px_8()
+            .py_6()
+            .gap_5();
+        if matching.is_empty() {
+            let message = if !q.is_empty() {
                 "一致する発言はありません"
             } else if !entity.segments_loaded {
                 "詳細を読み込んでいます…"
@@ -529,26 +1123,131 @@ impl Desktop {
                 "最初の発言を待っています…"
             } else {
                 "保存された発言はありません"
-            })
+            };
+            transcript = transcript.child(
+                div()
+                    .h_flex()
+                    .justify_center()
+                    .py_8()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .child(message),
+            );
         }
-        d = d.child(rows);
+        for seg in matching {
+            let text = seg.text.clone();
+            let index = seg.index as usize;
+            let mut content = StyledText::new(text.clone());
+            if !q.is_empty() {
+                content = content.with_highlights(text.match_indices(q.as_str()).map(
+                    |(start, matched)| {
+                        (
+                            start..start + matched.len(),
+                            HighlightStyle {
+                                color: Some(theme::ink()),
+                                font_weight: Some(FontWeight::BOLD),
+                                background_color: Some(theme::highlight()),
+                                ..Default::default()
+                            },
+                        )
+                    },
+                ));
+            }
+            let group: SharedString = format!("segment-{index}").into();
+            transcript = transcript.child(
+                div()
+                    .id(("segment", index))
+                    .group(group.clone())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .w_full()
+                            .gap_6()
+                            .child(
+                                div()
+                                    .w(px(52.))
+                                    .flex_shrink_0()
+                                    .pt(px(3.))
+                                    .text_xs()
+                                    .text_color(theme::muted())
+                                    .child(format_timestamp(seg.start_ms)),
+                            )
+                            .child(
+                                div()
+                                    .id(("segment-text", index))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(14.5))
+                                    .line_height(px(26.))
+                                    .text_color(theme::ink())
+                                    .child(content)
+                                    .test_support(),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .opacity(0.0)
+                                    .group_hover(group, |style| style.opacity(1.0))
+                                    .child(
+                                        self.button(
+                                            ("copy-line", index),
+                                            "コピー",
+                                            true,
+                                            cx,
+                                            move |s, _, cx| s.copy(text.clone(), cx),
+                                        )
+                                        .h(px(22.))
+                                        .px_2()
+                                        .text_size(px(11.)),
+                                    ),
+                            ),
+                    )
+                    .test_support(),
+            );
+        }
+        d = d.child(
+            div()
+                .id("segments-frame")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    div()
+                        .id("segments")
+                        .v_flex()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .overflow_x_hidden()
+                        .track_scroll(&self.scroll)
+                        .test_support()
+                        .child(transcript),
+                )
+                .vertical_scrollbar(&self.scroll),
+        );
         if active {
-            d = d.child(self.button("latest", "↓ 最新位置へ", true, cx, |s, _, _| {
-                s.scroll.scroll_to_bottom()
-            }))
+            d = d.child(
+                div()
+                    .h_flex()
+                    .justify_center()
+                    .py_2()
+                    .child(self.header_button(
+                        "latest",
+                        "↓ 最新位置へ",
+                        true,
+                        Tone::Subtle,
+                        cx,
+                        |s, _, _| s.scroll.scroll_to_bottom(),
+                    )),
+            );
         }
         d
     }
     fn export_panel(&self, cx: &Context<Self>) -> Div {
-        let mut panel = div().h_flex().items_center().gap_2();
         let Some(op) = self.exports.operation() else {
-            return panel;
+            return div();
         };
-        panel = panel
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(cx.theme().border);
         let label = match op.state {
             ExportState::Running => "実行中",
             ExportState::Canceling => "中断中",
@@ -556,17 +1255,40 @@ impl Desktop {
             ExportState::Completed => "完了",
             ExportState::Failed => "一部失敗",
         };
-        panel = panel.child(format!(
-            "Export {label} · {}件 · {:.0}%",
-            op.session_ids.len(),
-            op.progress * 100.
-        ));
+        let color = match op.state {
+            ExportState::Completed => theme::success(),
+            ExportState::Failed => theme::danger(),
+            _ => theme::muted(),
+        };
+        let progress = op.progress.clamp(0., 1.);
+        let progress_color = match op.state {
+            ExportState::Completed => theme::success(),
+            ExportState::Failed => theme::danger(),
+            _ => theme::ink(),
+        };
+        let mut row = div()
+            .h_flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(color)
+                    .child(format!("Export {label}")),
+            )
+            .child(div().text_xs().text_color(theme::muted()).child(format!(
+                "{}件 · {:.0}%",
+                op.session_ids.len(),
+                progress * 100.
+            )));
         if self.export_busy() {
             if let Some(id) = op.operation_id.clone() {
-                panel = panel.child(self.button(
+                row = row.child(self.tone_button(
                     "cancel-export",
                     "中断",
                     op.state == ExportState::Running,
+                    Tone::Ghost,
                     cx,
                     move |s, _, cx| {
                         s.exports.request_cancel();
@@ -583,45 +1305,71 @@ impl Desktop {
                             },
                         )
                     },
-                ))
+                ));
             }
         } else {
             if !op.failed_session_ids.is_empty() {
                 let ids = op.failed_session_ids.clone();
                 let format = op.format;
-                panel = panel.child(self.button(
+                row = row.child(self.tone_button(
                     "retry-export",
                     "失敗分を再試行",
                     true,
+                    Tone::Subtle,
                     cx,
                     move |s, _, cx| s.export_save(ids.clone(), format, cx),
-                ))
+                ));
             }
-            panel = panel.child(
-                self.button("dismiss-export", "閉じる", true, cx, |s, _, _| {
-                    s.exports.dismiss()
-                }),
-            )
+            row = row.child(self.tone_button(
+                "dismiss-export",
+                "閉じる",
+                true,
+                Tone::Ghost,
+                cx,
+                |s, _, _| s.exports.dismiss(),
+            ));
         }
-        panel
+        div()
+            .v_flex()
+            .gap_1()
+            .px_4()
+            .py_2()
+            .border_t_1()
+            .border_color(theme::line())
+            .bg(theme::panel_alt())
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(row),
+            )
+            .child(
+                div()
+                    .h(px(3.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(theme::line())
+                    .child(
+                        div()
+                            .h(px(3.))
+                            .rounded_full()
+                            .bg(progress_color)
+                            .w(relative(progress)),
+                    ),
+            )
     }
 }
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let engine = if self.fatal.is_some() {
-            "エラー"
-        } else if self.ready {
-            "準備完了"
-        } else {
-            "起動中"
-        };
         let mut d = div()
             .track_focus(&self.focus)
             .key_context("RecoGUI")
             .size_full()
             .v_flex()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+            .bg(theme::panel())
+            .text_color(theme::ink())
             .on_action(cx.listener(|s, _: &Record, w, cx| s.record(false, w, cx)))
             .on_action(cx.listener(|s, _: &Import, w, cx| s.import(w, cx)))
             .on_action(cx.listener(|s, _: &FindTranscript, w, cx| {
@@ -643,28 +1391,12 @@ impl Render for Desktop {
             .on_action(cx.listener(|s, _: &Export, w, cx| s.export_dialog(w, cx)))
             .on_action(cx.listener(|s, _: &Quit, w, cx| s.request_close(w, cx)))
             .child(
-                div()
-                    .h_flex()
-                    .gap_3()
-                    .items_center()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(div().text_xl().child("RecoGUI"))
-                    .child(format!("エンジン: {engine}"))
-                    .child(div().flex_1().child(self.model_label()))
-                    .child(self.button("new", "新規録音", self.ready, cx, |s, w, cx| {
-                        s.dialog(DialogKind::New, w, cx)
-                    }))
-                    .child(self.button("settings", "設定", true, cx, Self::settings)),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
+                div().flex_1().min_h_0().w_full().child(
                     h_resizable("main-panes")
                         .child(
                             resizable_panel()
-                                .size(px(330.))
+                                .size(px(320.))
+                                .size_range(px(280.)..px(440.))
                                 .child(self.history_pane(cx)),
                         )
                         .child(resizable_panel().child(self.detail_pane(cx))),
@@ -677,14 +1409,22 @@ impl Render for Desktop {
                     .h_flex()
                     .items_center()
                     .gap_2()
-                    .px_3()
+                    .px_4()
                     .py_2()
                     .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(msg.clone())
-                    .child(self.button("dismiss-toast", "閉じる", true, cx, |s, _, _| {
-                        s.toast = None
-                    })),
+                    .border_color(theme::line())
+                    .bg(theme::panel_alt())
+                    .text_sm()
+                    .text_color(theme::ink())
+                    .child(div().flex_1().min_w_0().child(msg.clone()))
+                    .child(self.tone_button(
+                        "dismiss-toast",
+                        "閉じる",
+                        true,
+                        Tone::Ghost,
+                        cx,
+                        |s, _, _| s.toast = None,
+                    )),
             )
         }
         d
