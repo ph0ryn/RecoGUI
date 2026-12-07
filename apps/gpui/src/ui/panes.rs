@@ -703,11 +703,11 @@ impl Desktop {
                 .overflow_y_scroll();
             let mut last = String::new();
             for (index, id) in ids.into_iter().enumerate() {
-                // Parse and localize each row once; the heading and the row label share it.
+                // Localize each row's cached UTC start time once; the heading and the row label share it.
                 let local = self
                     .sessions
                     .get(id)
-                    .and_then(|e| parse_timestamp(&e.summary.started_at).ok())
+                    .and_then(|e| e.started_at_utc)
                     .map(|t| clock.local_time(t));
                 let heading =
                     if self.default_query() && self.sessions.active_session_id() == Some(id) {
