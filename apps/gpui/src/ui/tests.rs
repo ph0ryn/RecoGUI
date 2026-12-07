@@ -191,3 +191,149 @@ async fn long_transcript_wraps_inside_the_reading_column(cx: &mut TestAppContext
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn session_progress_only_redraws_when_the_shown_percentage_changes(cx: &mut TestAppContext) {
+    use reco_core::api_types::{AppError, AppErrorCode, AppEvent};
+    let (_dir, w, view) = open(cx).await;
+    let progress = |sequence: &str, processed_audio_ms: f64| AppEvent::SessionProgress {
+        sequence: sequence.into(),
+        session_id: "session-1".into(),
+        run_id: "run-1".into(),
+        processed_audio_ms,
+        total_audio_ms: Some(1000.0),
+        queued_segments: 0,
+    };
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| s.ingest_batch(&[progress("1", 100.0)], w, cx))
+        })
+        .unwrap();
+    assert!(
+        redraw,
+        "the first progress moves the transcript from 0% to 10%"
+    );
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| s.ingest_batch(&[progress("2", 104.0)], w, cx))
+        })
+        .unwrap();
+    assert!(!redraw, "10.0% and 10.4% both render as 10%");
+    cx.update(|cx| {
+        let s = view.read(cx);
+        assert_eq!(s.sessions.progress("session-1"), Some(0.104));
+        assert_eq!(s.progress_percent("session-1"), 10);
+    });
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| {
+                s.ingest_batch(&[progress("3", 106.0), progress("4", 109.0)], w, cx)
+            })
+        })
+        .unwrap();
+    assert!(!redraw, "a drained batch that stays at 10% paints nothing");
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).sessions.progress("session-1"), Some(0.109));
+    });
+
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| s.ingest_batch(&[progress("5", 120.0)], w, cx))
+        })
+        .unwrap();
+    assert!(redraw, "12% must repaint the transcript progress");
+
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| s.ingest_batch(&[progress("6", 999.9)], w, cx))
+        })
+        .unwrap();
+    assert!(redraw, "99.9% is the first event to render as 99%");
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| s.ingest_batch(&[progress("7", 1000.0)], w, cx))
+        })
+        .unwrap();
+    assert!(!redraw, "the rendered percentage is clamped at 99%");
+    cx.update(|cx| assert_eq!(view.read(cx).sessions.progress("session-1"), Some(1.0)));
+
+    let redraw = cx
+        .update_window(w, |_, w, cx| {
+            view.update(cx, |s, cx| {
+                s.ingest_batch(
+                    &[AppEvent::NotificationError {
+                        sequence: "8".into(),
+                        error: AppError {
+                            code: AppErrorCode::Internal,
+                            message: "boom".into(),
+                            recoverable: false,
+                        },
+                    }],
+                    w,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+    assert!(redraw, "a non-progress event still repaints the window");
+}
+
+#[gpui_kit::test]
+async fn history_search_updates_the_query_immediately_and_debounces_the_run(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, w, view) = open(cx).await;
+    let generation = cx.update(|cx| view.read(cx).generation);
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("history-search", cx);
+        w.input("会議", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let s = view.read(cx);
+        assert_eq!(s.query.query.as_deref(), Some("会議"));
+        assert!(
+            s.search_debounce.is_some(),
+            "the query run must be debounced"
+        );
+        assert_eq!(
+            s.generation, generation,
+            "the database must not be queried before the debounce elapses"
+        );
+    });
+    cx.wait_for(w, Duration::from_secs(5), |_, cx| {
+        view.read(cx).generation > generation
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn clearing_the_history_search_runs_the_query_immediately(cx: &mut TestAppContext) {
+    let (_dir, w, view) = open(cx).await;
+    let generation = cx.update(|cx| view.read(cx).generation);
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("history-search", cx);
+        w.input("会議", cx);
+    })
+    .unwrap();
+    assert_eq!(cx.update(|cx| view.read(cx).generation), generation);
+    cx.update_window(w, |_, w, cx| {
+        w.press("backspace", cx);
+        w.press("backspace", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let s = view.read(cx);
+        assert_eq!(s.query.query, None);
+        assert!(
+            s.search_debounce.is_none(),
+            "the pending debounce is canceled"
+        );
+        assert!(
+            s.generation > generation,
+            "clearing the search queries the unfiltered history immediately"
+        );
+    });
+}

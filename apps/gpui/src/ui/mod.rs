@@ -22,7 +22,11 @@ use gpui_kit::{
     *,
 };
 use reco_core::{ApplicationCore, api_types::*, application_core::error::CoreError};
-use std::future::Future;
+use std::{future::Future, time::Duration};
+use tokio::sync::mpsc::UnboundedSender;
+
+/// Delay between the last keystroke and the history query it invalidates.
+const HISTORY_DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// Show the window before opening the database. Startup errors remain visible even if
 /// there is no core handle with which to construct the normal desktop.
@@ -168,12 +172,13 @@ pub(super) struct Desktop {
     model: Option<ModelState>,
     exports: ExportTracker,
     preferences: UiPreferences,
-    storage: PreferenceStore,
+    preferences_tx: UnboundedSender<UiPreferences>,
     search: Entity<InputState>,
     transcript: Entity<InputState>,
     rename: Entity<InputState>,
     focus: FocusHandle,
     query: HistoryQuery,
+    search_debounce: Option<Task<()>>,
     visible: Vec<String>,
     next: Option<String>,
     generation: u64,
@@ -198,6 +203,27 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Self {
         let (runtime, core, mut events) = bridge.into_parts();
+        let (preferences_tx, mut preference_writes) = tokio::sync::mpsc::unbounded_channel();
+        let writer = storage.clone();
+        let block = runtime.handle().clone();
+        // Detached on purpose: the writer ends when the window drops the sender.
+        let _writer = runtime.spawn(async move {
+            while let Some(mut preferences) = preference_writes.recv().await {
+                // Coalesce every update that queued while the previous write was in flight.
+                while let Ok(newer) = preference_writes.try_recv() {
+                    preferences = newer;
+                }
+                let writer = writer.clone();
+                let saved = block
+                    .spawn_blocking(move || writer.save(&preferences))
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|saved| saved.map_err(|error| error.to_string()));
+                if let Err(error) = saved {
+                    eprintln!("failed to save UI preferences: {error}");
+                }
+            }
+        });
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("履歴を検索"));
         let transcript = cx.new(|cx| InputState::new(w, cx).placeholder("本文内を検索"));
         let rename = cx.new(|cx| InputState::new(w, cx));
@@ -205,17 +231,33 @@ impl Desktop {
             cx.subscribe_in(
                 &search,
                 w,
-                |this: &mut Self, input, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let s = input.read(cx).value().to_string();
-                        this.query.query = (!s.trim().is_empty()).then_some(s);
-                        this.history(false, cx);
+                |this: &mut Self, input, event: &InputEvent, window, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
                     }
+                    // The query is readable synchronously; only the database round trip waits.
+                    let s = input.read(cx).value().to_string();
+                    this.query.query = (!s.trim().is_empty()).then_some(s);
+                    if this.query.query.is_none() {
+                        this.search_debounce = None;
+                        this.history(false, cx);
+                        return;
+                    }
+                    this.search_debounce = Some(cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(HISTORY_DEBOUNCE).await;
+                        let _ = this.update_in(cx, |s, _, cx| s.history(false, cx));
+                    }));
                 },
             ),
-            cx.subscribe(&transcript, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&transcript, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.observe_window_activation(w, |this, w, cx| {
-                if w.is_window_active() && !this.syncing {
+                // Sequence gaps are recovered by the pump, so only a window that never loaded a
+                // snapshot, or one that failed, needs a full reload on activation.
+                if w.is_window_active() && !this.syncing && (!this.ready || this.fatal.is_some()) {
                     this.sync(0, cx);
                 }
             }),
@@ -226,14 +268,17 @@ impl Desktop {
             false
         });
         let pump = cx.spawn_in(w, async move |this, cx| {
-            while let Some(e) = events.recv().await {
-                if this
-                    .update_in(cx, |s, w, cx| {
-                        s.ingest(e, w, cx);
-                        cx.notify()
-                    })
-                    .is_err()
-                {
+            while let Some(first) = events.recv().await {
+                let updated = this.update_in(cx, |s, w, cx| {
+                    let mut batch = vec![first];
+                    while let Ok(next) = events.try_recv() {
+                        batch.push(next);
+                    }
+                    if s.ingest_batch(&batch, w, cx) {
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
                     break;
                 }
             }
@@ -254,7 +299,7 @@ impl Desktop {
             model: None,
             exports: Default::default(),
             preferences: storage.load(),
-            storage,
+            preferences_tx,
             search,
             transcript,
             rename,
@@ -267,6 +312,7 @@ impl Desktop {
                 sort: HistorySort::Newest,
                 limit: 50,
             },
+            search_debounce: None,
             visible: vec![],
             next: None,
             generation: 0,
@@ -309,8 +355,8 @@ impl Desktop {
         .detach();
     }
     fn save(&mut self) {
-        if let Err(e) = self.storage.save(&self.preferences) {
-            self.toast = Some(e.to_string())
+        if self.preferences_tx.send(self.preferences.clone()).is_err() {
+            eprintln!("dropped a UI preference write because the writer task has stopped");
         }
     }
     fn sync(&mut self, attempt: u8, cx: &mut Context<Self>) {
@@ -397,6 +443,27 @@ impl Desktop {
             _ => {}
         }
     }
+    /// Applies one drained batch of core events and reports whether the window needs a frame.
+    fn ingest_batch(&mut self, batch: &[AppEvent], w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut needs_frame = false;
+        let had_fatal = self.fatal.is_some();
+        for event in batch {
+            match event {
+                // Progress often arrives far faster than the integer percentage it renders as.
+                AppEvent::SessionProgress { session_id, .. } => {
+                    let before = self.progress_percent(session_id);
+                    self.ingest(event.clone(), w, cx);
+                    needs_frame |= self.progress_percent(session_id) != before;
+                }
+                _ => {
+                    self.ingest(event.clone(), w, cx);
+                    needs_frame = true;
+                }
+            }
+        }
+        // A newly recorded failure is rendered even when the batch only carried hidden progress.
+        needs_frame || self.fatal.is_some() != had_fatal
+    }
     fn apply(
         &mut self,
         e: AppEvent,
@@ -439,6 +506,10 @@ impl Desktop {
     }
     fn at_bottom(&self) -> bool {
         self.scroll.max_offset().y + self.scroll.offset().y <= px(80.)
+    }
+    /// The integer percentage the transcript renders, capped below completion.
+    fn progress_percent(&self, session_id: &str) -> u32 {
+        (self.sessions.progress(session_id).unwrap_or(0.) * 100.).min(99.) as u32
     }
     fn default_query(&self) -> bool {
         self.query.query.is_none()
