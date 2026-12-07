@@ -26,7 +26,6 @@ time = { workspace = true }
 zip = { workspace = true }
 llama-cpp-2 = { workspace = true }
 self_cell = { workspace = true }
-tempfile = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { workspace = true }
@@ -39,3 +38,4 @@ objc2-foundation = { workspace = true }
 
 [dev-dependencies]
 hound = { workspace = true }
+tempfile = { workspace = true }
