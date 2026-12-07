@@ -616,10 +616,14 @@ async fn produce_speech(
                 .await
                 .map_err(|error| (CoreError::BlockingTask(error.to_string()), final_sample))?;
             if end == PipelineEnd::Natural {
-                return Err((
-                    CoreError::AudioNormalize("live audio source ended unexpectedly".into()),
-                    final_sample,
-                ));
+                if let PipelineControl::Finish(requested) = *control.borrow() {
+                    end = requested;
+                } else {
+                    return Err((
+                        CoreError::AudioNormalize("live audio source ended unexpectedly".into()),
+                        final_sample,
+                    ));
+                }
             }
             Ok((end, final_sample))
         }
