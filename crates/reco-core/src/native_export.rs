@@ -22,17 +22,6 @@ use crate::api_types::ExportFormat;
 
 impl ExportFormat {
     #[must_use]
-    pub const fn extension(self) -> &'static str {
-        match self {
-            Self::Txt | Self::TimestampedTxt => "txt",
-            Self::Markdown => "md",
-            Self::Json => "json",
-            Self::Srt => "srt",
-            Self::Vtt => "vtt",
-        }
-    }
-
-    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Txt => "txt",

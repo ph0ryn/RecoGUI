@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppError {
     pub code: AppErrorCode,
@@ -9,7 +8,7 @@ pub struct AppError {
     pub recoverable: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AppErrorCode {
     InvalidInput,
@@ -34,7 +33,7 @@ pub enum AppErrorCode {
     Internal,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionStatus {
     Preparing,
@@ -48,7 +47,7 @@ pub enum SessionStatus {
     Abandoned,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputKind {
     File,
@@ -56,7 +55,7 @@ pub enum InputKind {
     SystemAudio,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResumeMode {
     None,
@@ -64,7 +63,7 @@ pub enum ResumeMode {
     RetryFile,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelReference {
     pub repo_id: String,
@@ -73,14 +72,14 @@ pub struct ModelReference {
     pub file_name: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordedModelReference {
     pub repo_id: String,
     pub revision: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
@@ -103,7 +102,7 @@ pub struct SessionSummary {
     pub error: Option<AppError>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SplitReason {
     Silence,
@@ -111,7 +110,7 @@ pub enum SplitReason {
     EndOfInput,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptSegment {
     pub index: u32,
@@ -122,7 +121,7 @@ pub struct TranscriptSegment {
     pub text: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
     #[serde(flatten)]
@@ -131,14 +130,14 @@ pub struct SessionDetail {
     pub next_segment_offset: Option<u32>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPage {
     pub items: Vec<SessionSummary>,
     pub next_cursor: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HistorySort {
     Newest,
@@ -146,7 +145,7 @@ pub enum HistorySort {
     Longest,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQuery {
     pub cursor: Option<String>,
@@ -157,7 +156,7 @@ pub struct HistoryQuery {
     pub limit: u16,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryDetailQuery {
     pub session_id: String,
@@ -166,14 +165,14 @@ pub struct HistoryDetailQuery {
     pub expected_row_version: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum QueueItemStatus {
     Pending,
     Invalid,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueItem {
     pub id: String,
@@ -184,7 +183,7 @@ pub struct QueueItem {
     pub error: Option<AppError>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueSnapshot {
     pub revision: String,
@@ -192,7 +191,7 @@ pub struct QueueSnapshot {
     pub items: Vec<QueueItem>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelStatus {
     Checking,
@@ -202,7 +201,7 @@ pub enum ModelStatus {
     Error,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelState {
     pub status: ModelStatus,
@@ -210,7 +209,7 @@ pub struct ModelState {
     pub error: Option<AppError>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CachedModelRevision {
     #[serde(flatten)]
@@ -221,14 +220,14 @@ pub struct CachedModelRevision {
     pub supported_languages: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelList {
     pub models: Vec<CachedModelRevision>,
     pub state: ModelState,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioInput {
     pub channels: u16,
@@ -237,7 +236,7 @@ pub struct AudioInput {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -248,7 +247,7 @@ pub enum LiveSource {
     SystemAudio,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartLiveSession {
     pub language: Option<String>,
@@ -256,7 +255,7 @@ pub struct StartLiveSession {
     pub source: LiveSource,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
     pub sequence: String,
@@ -266,54 +265,54 @@ pub struct AppSnapshot {
     pub model: ModelState,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMutation {
     pub session_id: String,
     pub expected_row_version: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueAddFiles {
     pub language: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueAddFilesResult {
     pub canceled: bool,
     pub queue: QueueSnapshot,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueRevision {
     pub expected_revision: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueReorder {
     pub item_ids: Vec<String>,
     pub expected_revision: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueRemove {
     pub item_id: String,
     pub expected_revision: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueStart {
     pub expected_revision: String,
     pub language: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryRename {
     pub session_id: String,
@@ -321,40 +320,40 @@ pub struct HistoryRename {
     pub title: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionVersion {
     pub session_id: String,
     pub expected_row_version: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryDelete {
     pub sessions: Vec<SessionVersion>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryRender {
     pub session_ids: Vec<String>,
     pub format: ExportFormat,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportStart {
     pub session_ids: Vec<String>,
     pub format: ExportFormat,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportCancel {
     pub operation_id: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportFormat {
     Txt,
@@ -365,14 +364,28 @@ pub enum ExportFormat {
     Vtt,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+impl ExportFormat {
+    /// The file extension a transcript export is published with.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Txt | Self::TimestampedTxt => "txt",
+            Self::Markdown => "md",
+            Self::Json => "json",
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportStartResult {
     pub canceled: bool,
     pub operation_id: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportPhase {
     Rendering,
@@ -380,7 +393,7 @@ pub enum ExportPhase {
     Publishing,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportProgress {
     pub operation_id: String,
@@ -390,14 +403,14 @@ pub struct ExportProgress {
     pub current_session_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportFailure {
     pub session_id: String,
     pub error: AppError,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportCompletion {
     pub operation_id: String,
@@ -406,7 +419,7 @@ pub struct ExportCompletion {
     pub failures: Vec<ExportFailure>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloseResolution {
     Cancel,
@@ -414,7 +427,7 @@ pub enum CloseResolution {
     ForceQuit,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum AppEvent {
     #[serde(rename = "session.upserted")]
@@ -485,6 +498,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn export_formats_publish_with_their_own_extension() {
+        assert_eq!(ExportFormat::Txt.extension(), "txt");
+        assert_eq!(ExportFormat::TimestampedTxt.extension(), "txt");
+        assert_eq!(ExportFormat::Markdown.extension(), "md");
+        assert_eq!(ExportFormat::Json.extension(), "json");
+        assert_eq!(ExportFormat::Srt.extension(), "srt");
+        assert_eq!(ExportFormat::Vtt.extension(), "vtt");
+    }
 
     #[test]
     fn event_is_a_camel_case_discriminated_union() {

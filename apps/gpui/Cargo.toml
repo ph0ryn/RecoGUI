@@ -1,0 +1,34 @@
+[package]
+name = "reco-gui"
+version.workspace = true
+description = "GPUI desktop adapter for RecoGUI"
+edition.workspace = true
+rust-version.workspace = true
+default-run = "reco-gui"
+
+[lib]
+name = "reco_gui"
+
+[[bin]]
+name = "reco-gui"
+path = "src/main.rs"
+
+[dependencies]
+reco-core = { workspace = true }
+gpui-kit = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+rfd = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = ["NSRunningApplication"] }
+objc2-foundation = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }

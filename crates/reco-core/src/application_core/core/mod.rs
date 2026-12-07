@@ -52,6 +52,9 @@ const PIPELINE_EVENT_CAPACITY: usize = 8;
 const SNAPSHOT_HISTORY_LIMIT: u32 = 100;
 const SEGMENT_PAGE_LIMIT: u32 = 500;
 
+// Every command is sent once through a bounded channel, so the largest payload does not
+// justify an extra allocation on the resume path.
+#[allow(clippy::large_enum_variant)]
 enum CoreCommand {
     Snapshot {
         reply: Reply<api::AppSnapshot>,

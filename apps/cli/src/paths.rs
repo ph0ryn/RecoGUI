@@ -25,7 +25,7 @@ impl AppPaths {
             .join(reco_core::APPLICATION_ID);
         let executable = std::env::current_exe()?;
         let development =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/vad/silero_vad.onnx");
         let vad_asset = find_vad_asset(&executable, &development)?;
         std::fs::create_dir_all(&root)?;
         Ok(Self {
