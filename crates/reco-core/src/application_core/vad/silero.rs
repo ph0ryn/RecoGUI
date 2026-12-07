@@ -130,7 +130,7 @@ mod tests {
     use super::*;
 
     fn asset() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/vad/silero_vad.onnx")
     }
 
     fn default_session_model() -> SileroOnnx {

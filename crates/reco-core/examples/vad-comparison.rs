@@ -169,7 +169,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     let mut model = if recorded.is_none() {
         let mut model = SileroOnnx::load(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/vad/silero_vad.onnx"),
         )?;
         for _ in 0..32 {
             model.probability(&[0.0; VAD_FRAME_SAMPLES])?;

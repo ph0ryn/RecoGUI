@@ -26,41 +26,28 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        # The rustup proxy installs the toolchain from rust-toolchain.toml.
+        run: RUSTUP_AUTO_INSTALL=1 rustc --version
 
       - name: Verify source
-        run: pnpm verify
+        run: |
+          cargo fmt --all -- --check
+          cargo check --locked -p reco-core --all-targets
+          cargo check --locked -p reco-cli --all-targets
+          cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+          cargo test --workspace --locked --all-targets --all-features
 
       - name: Build app and bundled CLI without publishing
-        run: bash .github/scripts/build-release.sh build --target aarch64-apple-darwin --bundles app --no-sign
+        run: bash .github/scripts/build-release.sh --app-only
 
       - name: Smoke test the bundled CLI with an empty home directory
         run: |
           smoke_home=$(mktemp -d "${RUNNER_TEMP:?}/recogui-cli.XXXXXX")
-          HOME="$smoke_home" src-tauri/target/aarch64-apple-darwin/release/bundle/macos/RecoGUI.app/Contents/MacOS/reco-cli history > "$smoke_home/history.json"
-          node --input-type=module - "$smoke_home/history.json" <<'EOF'
-          import { readFileSync } from "node:fs";
-
-          const history = JSON.parse(readFileSync(process.argv[2], "utf8"));
-
-          if (!Array.isArray(history) || history.length !== 0) {
-            throw new Error("A bundled CLI with an empty home must return empty history");
-          }
-          EOF
+          trap 'rm -rf -- "$smoke_home"' EXIT
+          cli=target/aarch64-apple-darwin/release/bundle/macos/RecoGUI.app/Contents/MacOS/reco-cli
+          history=$(HOME="$smoke_home" "$cli" history)
+          if [[ $history != '[]' ]]; then
+            printf 'Expected empty history, got: %s\n' "$history" >&2
+            exit 1
+          fi

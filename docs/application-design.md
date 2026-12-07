@@ -10,8 +10,8 @@ Git commit で管理し、恒久的な task/change-log 文書は追加しない�
 
 ```mermaid
 flowchart LR
-  UI["React UI"]
-  Tauri["Tauri commands/events"]
+  UI["GPUI desktop (gpui-kit)"]
+  Bridge["CoreBridge / Tokio"]
   CLI["Standalone Rust CLI"]
   Core["Rust ApplicationCore actor"]
   Store["SQLite writer + read snapshots"]
@@ -22,8 +22,9 @@ flowchart LR
   Cache["Hugging Face cache"]
   Export["Rust export pipeline"]
 
-  UI <-->|"typed Tauri contract"| Tauri
-  Tauri <--> Core
+  UI <-->|"Rust types"| Bridge
+  Bridge -->|"ApplicationCore methods"| Core
+  Core -->|"EventSink / AppEvent"| Bridge
   CLI <--> Core
   Core --> Store
   Core --> Media
@@ -44,17 +45,16 @@ close/sleep を直列化する。decode、resample、VAD、ASR、Export など�
 
 | コンポーネント | 所有する責務 |
 | --- | --- |
-| React `app` | 描画 shell、単一購読と snapshot の同期、feature 間の調整、global keyboard/focus |
-| React `features` | 履歴 query、session entity、queue/Export/設定の controller、各画面と dialog |
-| TypeScript `gateways` | 共通契約、native DTO の変換、native/demo のデータ取得実装と起動時の選択 |
-| Tauri Desktop adapter | 生成済み typed command/event の公開、`app://event` の配信、window/sleep/native dialog |
+| GPUI デスクトップ (`gpui-kit`) | 画面描画、キーボード操作、フォーカス、履歴やキューの表示状態、ネイティブダイアログ、クリップボード、ウィンドウとスリープ通知 |
+| `CoreBridge` | デスクトップ用 Tokio ランタイムの所有、`ApplicationCore` の起動、`AppEvent` の GPUI への転送 |
+| `reco-cli` | CLI の引数、標準入出力、ファイル文字起こし・履歴・Export のコマンド |
 | Rust `ApplicationCore` | session/queue lifecycle、状態 CAS、model lease、pipeline、shutdown、sleep、Export orchestration |
 | Rust SQLite store | schema v5 の検証、専用 writer、read snapshot、履歴/検索/queue/model 設定、segment transaction |
 | Rust media pipeline | native file decode、microphone/systemAudio capture、normalizer、fingerprint、VAD、bounded ASR queue |
 | Rust Qwen3-ASR engine | HF cache/revision/GGUF filename 解決、native model/context の所有と解放、単一 speech segment の transcription |
 | Hugging Face cache | 既存 model snapshot/revision の保存場所 |
 
-ASR engine は DB、queue、path、VAD asset、Export、Tauri、UI event を認識しない。Rust の actor が model lease と inference を
+ASR engine は DB、queue、入力音声の path、VAD asset、Export、UI event を認識しない。Rust の actor が model lease と inference を
 管理する。旧 engine/repository/sidecar/file/VAD 層、互換 adapter、fallback、feature flag、dual write は設けない。
 
 ## ディレクトリと資産
@@ -62,39 +62,38 @@ ASR engine は DB、queue、path、VAD asset、Export、Tauri、UI event を認�
 ```text
 RecoGUI/
 ├── Cargo.toml / Cargo.lock      # Rust workspace と依存 version の正本
-├── src/                         # React / TypeScript
-│   ├── App.tsx                  # 描画 shell
-│   ├── app/                     # 単一購読、同期、feature 間の調整
-│   ├── gateways/                # 共通契約、native DTO 変換、native/demo 実装
-│   ├── features/                # history/queue/sessions/capture/export/settings/lifecycle
-│   ├── shared/                  # UI 型、decimal sequence、dialog などの共通部品
-│   ├── demo/                    # browser preview 用データ
-│   └── generated/bindings.ts    # Specta が生成する tracked contract
-├── crates/reco-core/src/         # Tauri 非依存の domain/store/media/actor/ASR/Export
+├── crates/reco-core/src/         # 共通の domain、store、media、actor、ASR、Export
 │   └── application_core/
 │       ├── core/                # 単一 actor の handle/queue/model/session/lifecycle 等
 │       └── store/               # 単一 writer の schema/queue/session/history 等
-├── apps/cli/                    # 引数、標準入出力、CLI の path 解決
-├── src-tauri/
-│   ├── src/                     # commands/events、window、sleep、dialog の adapter
-│   └── vad/                     # bundle する Silero ONNX と LICENSE
+├── apps/
+│   ├── cli/                     # 引数、標準入出力、CLI のパス解決
+│   └── gpui/src/                # GPUI の画面と macOS 連携
+│       ├── core_bridge.rs       # Tokio ランタイムとイベント経路
+│       └── state/               # イベント列、履歴、セッション、キュー、Export の表示状態
+├── assets/
+│   ├── icons/                   # アプリアイコン
+│   └── vad/                     # 同梱する Silero ONNX と LICENSE
 └── docs/
 ```
 
-Desktop と CLI は `reco-core` へ依存し、core はどちらにも依存しない。DTO、`EventSink`、audio capture と Export も core が所有し、Tauri event envelope と dialog は Desktop に残す。CLI は Tauri context を生成せず、共通 application ID と実行ファイル相対の bundle resource を使う。`pnpm verify` は core/CLI を個別に compile してから workspace 全体を検証し、Desktop による dependency feature の統合に依存しないことを確認する。
+デスクトップと CLI は `reco-core` に依存し、core はどちらにも依存しない。DTO、`EventSink`、音声取得と Export は core が所有する。
+デスクトップと CLI は同じ application ID で DB の位置を解決し、バンドル内の VAD 資産はそれぞれの実行ファイルからの相対パスで参照する。
 
 actor の [core](../crates/reco-core/src/application_core/core/mod.rs) と writer の [store](../crates/reco-core/src/application_core/store/mod.rs) は責務別の private module に分かれるが、actor と writer の数、mailbox、queue claim と segment 保存の transaction 境界は増やさない。`QueueRuntime` と `ModelRuntime` も同じ actor が所有する状態である。
 
 `ApplicationCore::suspend()` は session を drain して停止するが、runtime lock を保持する。`shutdown()` はプロセス終了用であり、戻ってきた model worker の解放と非同期 cleanup を含む停止完了後に lock を解放する。スリープ復帰で処理を自動再開しない。
 
-フロントの [app coordinator](../src/app/useRecoApplication.ts) は module scope の単一購読を使い、[同期 hook](../src/app/useApplicationCore.ts) が subscribe-before-snapshot、sequence gap の再同期と古い取得世代の破棄を管理する。[gateway](../src/gateways/recoGateway.ts) は native/demo のデータ取得実装を起動時に一度だけ選び、native の失敗を demo データへの切替で隠さない。
+[`CoreBridge`](../apps/gpui/src/core_bridge.rs) は `ApplicationCore` を Tokio 上で動かし、イベントを GPUI 側へチャネルで渡す。
+GPUI の executor では Tokio の I/O やタイマーを直接 poll せず、core の操作は Tokio に委ねる。
 
 履歴 entity cache と query ごとの結果 ID・sort・cursor・取得世代は別に保持する。全文検索の結果集合と全履歴の並び順は backend が決め、取得済み本文で再判定しない。query 変更時は進行中ページ取得を無効化し、focus snapshot の default cursor を検索中の cursor に混ぜない。GUI の active ownership は local snapshot、明示的な開始、local lifecycle event で決め、外部 CLI の running session を履歴や詳細から読んだだけでは取得しない。
 
-[native adapter](<../src/gateways/nativeGateway.ts>) は詳細の全ページを同じ row version で取得する。未取得ページがある active snapshot を全文取得済みとは扱わない。pause/stop/resume/rename/delete の CAS 用 version 取得では本文全体を読み直さず、最小ページで最新の row version を取得する。
+詳細をページ取得する際は、同じ row version のページだけをまとめる。未取得ページがある active snapshot を全文取得済みとは扱わない。
+pause/stop/resume/rename/delete の CAS に使う version の取得には、本文全体を読み直す必要はない。
 
 ONNX asset の SHA-256 は起動時に検証する。Rust 側の resource から直接読み、Application Support へコピーしない。
-ASR runtime とモデルは外部依存とし、app bundle に同梱しない。
+ASR ランタイムは静的リンクし、モデルはバンドルせず既存の Hugging Face cache から読む。
 
 ## Domain、SQLite、状態遷移
 
@@ -110,7 +109,7 @@ segment、集計値、検出言語、row version は一 transaction で保存し
 起動時には `preparing/running/pausing/stopping` だけを一 transaction で `abandoned` へ回収し、paused、file failure、queue、選択 model は保持する。
 
 保存する file の path/fingerprint、microphone UID、model repository/revision/GGUF filename、language、`config_json`、checkpoint、segment count は
-Resume のためだけに使う。React へ path を公開しない。queue claim は item 削除、preparing session 作成、queue revision 更新を一 transaction で行う。
+Resume のためだけに使う。queue claim は item 削除、preparing session 作成、queue revision 更新を一 transaction で行う。
 
 ## Native media pipeline
 
@@ -168,24 +167,23 @@ Resume は保存 config/model/revision/language/checkpoint/device identity を�
 file を最後の commit 位置から retry 可能な `failed` とし、queue auto advance を止める。close は queue 停止、session drain、Export cancel、DB commit、capture release、
 ASR engine unload の完了後に native close を許可する。sleep は active session を `systemSleep` stop し、wake 後は再開しない。
 
-## Typed Tauri contract と UI event
+## デスクトップの状態同期
 
-公開 command は `app_get_snapshot`、`model_list`、`model_select`、`audio_list_inputs`、session start/pause/resume/stop、queue get/add/reorder/remove/clear/start/pause、
-history query/get/rename/delete/render、export start/cancel、`host_resolve_close` だけとする。queue_add_files と export_start の native dialog は Rust 内で開く。
+デスクトップと core は [公開 Rust 型](../crates/reco-core/src/api_types.rs) を共有する。GPUI は `ApplicationCore` のメソッドで操作を依頼し、
+`EventSink` に届く `AppEvent` でセッション、キュー、モデル、Export、終了確認などの状態を更新する。
 
-`tauri-specta 2.0.0-rc.25`、`specta 2.0.0-rc.25`、`specta-typescript 0.0.12` で bindings を生成し、write mode と `--check` mode を分離する。起動時生成はしない。
-旧来の汎用 dispatcher、command allowlist、動的 JSON payload、手書き wire DTO、unknown payload、manual status cast、path-token cache は削除する。
+[`EventBuffer`](../apps/gpui/src/state/events.rs) は snapshot の取得中に届いたイベントを保持する。snapshot 以前のイベントは捨て、
+以降の連番を適用する。連番に欠番があれば snapshot を取り直す。古い row version や queue revision で表示状態を巻き戻さない。
 
-event channel は `app://event` 一つとし、`session.upserted`、`segment.committed`、`session.progress`、`sessions.deleted`、`queue.changed`、`model.changed`、
-`export.progress`、`export.finished`、close events、`notification.error` の discriminated union を送る。React は購読を開始して snapshot を取得し、snapshot より新しい
-buffer だけを適用する。sequence gap または rowVersion の逆行を検知したら snapshot を再取得する。
+全文コピーは `history_render` で保存済みの本文を取得し、GPUI がクリップボードに書き込む。画面に表示しているセグメントの範囲には依存しない。
 
 ## Export と resources
 
 Export は Rust の read-only snapshot から生成する。`zip 8.6.0` で複数 session の ZIP を作り、同一 directory の staging に書く。finish、flush、`sync_all` 後に atomic publish し、
 cancel/error 時は staging のみ削除する。既存 destination は成功した publish 以外では変更しない。
 
-macOS bundle に同梱する推論資産は Silero VAD の ONNX asset だけとする。llama.cpp と GGUF/mmproj は外部に配置する。
+macOS バンドルの `Contents/MacOS` に `reco-gui` と `reco-cli`、`Contents/Resources/vad` に Silero の ONNX とライセンスを置く。
+バンドルのバージョンはルート `Cargo.toml` の `[workspace.package]` に従う。
 
 ## 設計変更の gate
 

@@ -340,7 +340,7 @@ async fn old_mlx_history_remains_readable_and_resume_fails_before_audio_capture(
         ApplicationCoreConfig {
             database_path,
             vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../src-tauri/vad/silero_vad.onnx"),
+                .join("../../assets/vad/silero_vad.onnx"),
         },
         Arc::new(NoopEventSink),
     )
@@ -401,7 +401,7 @@ async fn queued_short_utterances_reach_one_contiguous_asr_request_and_saved_segm
         },
     );
     let vad_asset =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/vad/silero_vad.onnx");
     let mut decoder = NormalizedFileDecoder::open(&audio_path, None, 0).unwrap();
     let mut vad =
         VadSegmenter::new(SileroOnnx::load(&vad_asset).unwrap(), VadConfig::default()).unwrap();
@@ -535,7 +535,7 @@ async fn grouped_file_pause_drains_and_resume_does_not_repeat_saved_audio() {
         ApplicationCoreConfig {
             database_path: temporary.path().join("reco.sqlite3"),
             vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../src-tauri/vad/silero_vad.onnx"),
+                .join("../../assets/vad/silero_vad.onnx"),
         },
         Arc::new(NoopEventSink),
     )
@@ -688,7 +688,7 @@ async fn queued_file_reaches_persisted_transcript_with_native_asr() {
         ApplicationCoreConfig {
             database_path: temporary.path().join("reco.sqlite3"),
             vad_asset: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../src-tauri/vad/silero_vad.onnx"),
+                .join("../../assets/vad/silero_vad.onnx"),
         },
         Arc::new(NoopEventSink),
     )

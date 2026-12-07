@@ -3,51 +3,38 @@
 この文書は Rust ApplicationCore 移行後の検証正本である。テスト件数や過去の実行結果は Git/CI に記録し、ここには固定しない。
 自動テストは実 DB のコピーまたは一時 DB を使用し、ユーザーの本体 DB は変更しない。
 
-## 必須 gate
+## 必須チェック
 
 repository root で次を順に実行する。
 
 ```sh
-pnpm verify
-pnpm build
+cargo fmt --all -- --check
+cargo check --locked -p reco-core --all-targets
+cargo check --locked -p reco-cli --all-targets
+cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+cargo test --workspace --locked --all-targets --all-features
 ```
 
-`pnpm verify` は Rust、TypeScript、生成 bindings、frontend build を検証する。生成 bindings は
-`pnpm check:bindings` で tracked file との一致を確認する。変更時は `pnpm generate:bindings` で更新し、手動編集や起動時生成は行わない。Rust の dependency は lockfile と pinned version を使う。
+`reco-core` と `reco-cli` の個別チェックでは、GUI の依存関係が有効にする feature に頼らずコンパイルできることを確認する。
+Markdown は `nix run nixpkgs/nixpkgs-unstable#rumdl -- check --fix <ファイル>` で検証する。
 
-変更範囲を絞る場合は次を使用する。
-
-```sh
-pnpm format
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm check:bindings
-```
-
-Rust の対象は root `Cargo.toml` の workspace 全 member を正本とする。core/CLI の個別 compile と workspace 全体の検証を `pnpm verify` で行う。Markdown は package に専用設定がない場合、
-`nix run nixpkgs/nixpkgs-unstable#rumdl check --fix docs/requirements.md docs/application-design.md docs/validation.md` を使用する。
-
-CI の dev/test debug 情報は `line-tables-only` とする。CI と同じ設定で検証する場合は次を使用する。
-
-```sh
-CARGO_PROFILE_DEV_DEBUG=line-tables-only \
-CARGO_PROFILE_TEST_DEBUG=line-tables-only \
-pnpm verify
-```
-
-ファイル名と行番号を含む backtrace、debug assertion、整数 overflow 検査は維持し、release profile とローカル開発の設定は変更しない。
-desktop app の library は `rlib` のみを生成する。crate type を変更した場合は生成 bindings と `.app` の build を確認する。
+CI は `CARGO_PROFILE_DEV_DEBUG` と `CARGO_PROFILE_TEST_DEBUG` を `line-tables-only` に設定する。
+バックトレースのファイル名・行番号、debug assertion、整数の overflow 検査は維持する。
 
 ## CI と bundle smoke
 
-[branch push / pull request の CI](../.github/workflows/check.yml) は macOS で `pnpm verify` と配布用 build を実行する。[release CI](../.github/workflows/release.yml) は version tag のみを対象に公開する。両者は同じ [release build script](../.github/scripts/build-release.sh) を使う。
+[branch push / pull request の CI](../.github/workflows/check.yml) は macOS で必須チェックを実行し、`.app` を作る。
+[release CI](../.github/workflows/release.yml) は必須チェックに加えて、タグと workspace version の一致を確認し、DMG を公開する。
+どちらも同じ [配布スクリプト](../.github/scripts/build-release.sh) を使う。
 
 ```sh
-bash .github/scripts/build-release.sh build --target aarch64-apple-darwin --bundles app --no-sign
+bash .github/scripts/build-release.sh --app-only
 ```
 
-script は単独 package の `reco-cli` を build し、生成した app の `Contents/MacOS` へ入れ、ad-hoc 署名を検証して DMG を作る。ユーザーのインストール済み app は置き換えない。branch/PR の CI は公開せず、空の一時 HOME で bundle 内の CLI の `history` が空の JSON 配列を返すことも検証する。これは CLI の起動、bundle 相対の VAD resource 解決と一時 DB の作成を確認する smoke であり、実モデルの認識や実機の録音は検証しない。
+スクリプトは `reco-gui` と `reco-cli` を `Contents/MacOS` に同梱し、`.app` に ad hoc 署名して検証する。
+`--app-only` を省略すると DMG も作る。インストール済みのアプリは置き換えない。
+空の一時 `HOME` でバンドル内の `reco-cli history` を実行し、`[]` が返ることを確認する。
+この確認で検証するのは CLI の起動、バンドル内の VAD 資産の解決、一時 DB の作成までで、実モデルの認識や実機録音は含まない。
 
 ## Fixture と Store
 
@@ -72,10 +59,15 @@ script は単独 package の `reco-cli` を build し、生成した app の `Co
 ## Qwen3-ASR GGUF engine
 
 - HF cache の GGUF を filename ごとに列挙し、同じ repository/revision の複数量子化を区別して選択・保存できることを確認する。
+
 - model と mmproj の欠損・曖昧な組合せ、壊れた GGUF weights、音声非対応 projector、context 超過が明示エラーになることを確認する。
+
 - 通常 gate は実際の組み込み runtime で不正 weights の拒否とロード失敗後の再利用を確認する。外部サーバーのパスが無効でも native loader に到達することを確認する。
+
 - CLI の成功、履歴、Export、並行実行、Ctrl+C は test-support feature の native 境界をテスト実行ファイルだけが明示的に install して検証する。配布 CLI に環境変数で偽エンジンを選ぶ経路は設けない。各ロードと解放が釣り合うことを確認する。CLI の通常入力 fixture は無音なので、これを実モデルの音声認識検証とは扱わない。
+
 - `live_empty_stop_pause_and_source_failure_cancel_model_loading` は通常 gate で、モデル準備前の Stop/Pause と source failure が readiness を解放せずに完了し、native 境界の解放を待つことを確認する。
+
 - 発話 PCM の grouping、pause/resume、録音先行と drain は下記の追加テストを使う。各テストは一時 HF metadata cache と native 境界を専用子プロセスに用意し、実モデルや HTTP fixture は使わない。`RECOGUI_TEST_AUDIO` だけ外部入力として指定する。
 
   ```sh
@@ -87,7 +79,9 @@ script は単独 package の `reco-cli` を build し、生成した app の `Co
   ```
 
   ASR に渡す全サンプル、gap、segment 順序、resume 後の範囲非重複と保存済み本文を確認する。実音声認識の品質は次の実モデルテストで別途確認する。
+
 - 連続 queue の model lease 再利用、Pause/完了/停止後の unload、古い run の結果破棄を確認する。
+
 - 選択 filename が session config の保存と読み取りで変わらず、旧 MLX session に対して Resume が明示エラーになることを確認する。
 
 手元の GGUF/mmproj cache revision と「テスト」を含む 4〜6 秒の日本語 16 kHz mono PCM16 WAV を使う結合確認は、次の環境変数で実行する。
@@ -110,11 +104,10 @@ unload、reload、処理待ち推論の shutdown と engine 破棄を確認す�
 ## パフォーマンスの再計測
 
 モデルを維持した性能改善は、[計測結果と制約](performance.md)に従って比較する。
-フロントエンドの描画時間、native前処理の処理時間・CPU使用、実モデルの認識時間を分けて扱う。
-benchmarkの実行は通常のテストgateに含めず、変更前後で同じ入力と実行条件を使用する。
+音声前処理の処理時間・CPU 使用量と、実モデルの認識時間を分けて測る。過去の UI 描画計測は GPUI に適用しない。
+ベンチマークは必須チェックに含めず、変更前後で同じ入力と実行条件を使う。
 
 ```sh
-pnpm exec vp test bench --run src/App.bench.tsx src/features/sessions/state.bench.ts --maxWorkers 1
 cargo run -p reco-core --locked --release \
   --target aarch64-apple-darwin --example runtime-performance -- \
   --vad-frames 8192 --wav /path/to/input.wav
@@ -130,13 +123,12 @@ cargo run -p reco-core --locked --release \
 - native ASR thread failure、internal validation failure、または DB failure では queue 自動進行を停止し、認識 failure では invalid item を残して後続へ進むことを確認する。
 - close は queue 停止、session drain、Export cancel、DB commit、capture 解放、ASR engine unload 後だけ native close を許可する。
 
-## Typed frontend contract
+## GPUI の操作と状態同期
 
-- `tauri-specta 2.0.0-rc.25`、`specta 2.0.0-rc.25`、`specta-typescript 0.0.12` の生成結果と `--check` が一致することを確認する。
-- 公開 command が allowlist に列挙したものだけであること、旧汎用 dispatcher、手書き wire DTO、unknown payload、manual status cast、path-token cache が無いことを検索する。
-- `app://event` の discriminated union（session.upserted、segment.committed、session.progress、sessions.deleted、queue.changed、model.changed、export.progress、
-  export.finished、close events、notification.error）を型検査する。React は購読→snapshot→buffer 適用の順序を守り、sequence gap で再取得する。
-- `rowVersion`、queue revision、event sequence が decimal string、UI timestamp が milliseconds であることを確認する。source badge、履歴 filter/search、keyboard、focus、reduced motion を確認する。
+- `ApplicationCore` の操作と `AppEvent` を Rust の公開型で扱うことを確認する。
+- イベントの購読を snapshot 取得より先に開始し、取得中のイベントのうち新しい連番のみを適用すること、欠番時に snapshot を再取得することを確認する。
+- `rowVersion`、queue revision、event sequence が decimal string、UI の時刻が milliseconds であることを確認する。
+- 入力種別の表示、履歴の絞り込み・検索、キーボード操作、フォーカス、視差効果を減らす設定、本文検索中も全文をコピーできることを確認する。
 
 ## Export
 
@@ -147,7 +139,7 @@ cargo run -p reco-core --locked --release \
 
 ## Release / 実機確認
 
-1. `pnpm exec tauri build --target aarch64-apple-darwin` で `.app` を生成し、Finder 起動、macOS 15.0 以降、Apple Silicon で確認する。
+1. `bash .github/scripts/build-release.sh` で `.app` と DMG を生成し、Apple Silicon の macOS 15.0 以降で DMG からインストールして Finder で起動する。
 2. bundle に ONNX asset が含まれ、MLX、外部 ASR 実行ファイルやモデルが同梱されていないことを確認する。
 3. `otool -L` で非 system の ONNX runtime dylib が無いこと、Rust resource の SHA-256 が期待値と一致することを確認する。
 4. 組み込み Metal engine で model load/inference が進み、ready/error が通知されること、終了時に native thread とモデルを解放することを確認する。

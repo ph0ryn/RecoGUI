@@ -97,29 +97,21 @@ fallback は行わない。
 - GGUF filename は選択設定と新規 session の `config_json.model_file_name` に保存する。既存 schema v5 の履歴と Export は維持し、
   GGUF filename を持たない旧 MLX session の Resume は明示エラーとする。
 
-## Tauri/React contract
+## デスクトップアダプタ
 
-- 公開 Tauri command は次に限定する。Rust DTO、command、event は `tauri-specta 2.0.0-rc.25`、`specta 2.0.0-rc.25`、
-  `specta-typescript 0.0.12` で `src/generated/bindings.ts` へ明示的に生成する。起動時生成は行わず、write と `--check` を分ける。
-
-  ```text
-  app_get_snapshot, model_list, model_select, audio_list_inputs
-  session_start, session_pause, session_resume, session_stop
-  queue_get, queue_add_files, queue_reorder, queue_remove, queue_clear, queue_start, queue_pause
-  history_query, history_get, history_rename, history_delete, history_render
-  export_start, export_cancel, host_resolve_close
-  ```
-
-- `queue_add_files` と `export_start` は Rust 内で native dialog を開く。React へ path/token を返さず、path-token cache や
-  generic command/allowlist、`serde_json::Value` payload、`Raw*` 型、`unknown` payload、手動 status cast は残さない。
-- UI event channel は `app://event` 一つに統合し、discriminated union の event として publish する。React は event 購読を
-  開始してから snapshot を取得し、snapshot より新しい buffer だけを適用する。sequence gap 時は snapshot を再取得する。
+- GPUI は `ApplicationCore` の Rust API を直接呼び出す。音声ファイルと Export の保存先はネイティブダイアログで選び、
+  選んだパスはデスクトップアダプタから core へ渡す。
+- GPUI は `EventSink` 経由で `AppEvent` の購読を開始してから snapshot を取得する。取得中のイベントは保持し、
+  snapshot より新しい連続したイベントだけを適用する。sequence に欠番があれば snapshot を再取得する。
 - `rowVersion`、queue revision、event sequence は decimal string で公開し、UI の時刻は milliseconds とする。
+- 選択したセッションの全文をボタンでクリップボードにコピーできる。本文検索で表示を絞っていても、コピー対象は全文とする。
+  Export からは指定した形式でコピーできる。
 
 ## セキュリティと対象外
 
-- React に shell、SQLite、任意 path への直接アクセスを与えない。remote content、CDN、元音声の保存は行わない。
+- 履歴と本文の読み書きは `ApplicationCore` が担う。デスクトップ画面に任意のシェル実行やファイルアクセスを提供しない。
+  外部コンテンツや CDN の読み込み、元音声の保存は行わない。
 - 旧 NDJSON/PCM wire、旧 engine、旧 sidecar プロセス、互換 adapter、feature flag、dual write、共有 DB owner、VAD fallback は
   最終成果物に残さない。
-- model download/delete、録音中の device 切替、desktop audio のアプリ選択、transcript 編集、import/restore、
-  code signing/notarization は対象外とする。
+- macOS 配布用の `.app` には ad hoc 署名を付ける。Developer ID 署名と公証は対象外とする。
+- model download/delete、録音中の device 切替、desktop audio のアプリ選択、transcript 編集、import/restore は対象外とする。

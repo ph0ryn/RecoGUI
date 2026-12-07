@@ -80,8 +80,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let arguments =
         parse_arguments().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    let vad_asset =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/vad/silero_vad.onnx");
+    let vad_asset = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/vad/silero_vad.onnx");
 
     let report = Report {
         measured_repeats: MEASURED_REPEATS,
