@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Verify release version
         id: version
@@ -52,6 +54,13 @@ jobs:
       - name: Build app and DMG
         run: bash .github/scripts/build-release.sh
 
+      - name: Generate release notes
+        uses: orhun/git-cliff-action@v4.8.0
+        with:
+          args: --current --strip header --skip-commit ${{ github.sha }}
+        env:
+          OUTPUT: release/notes.md
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,4 +68,4 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           dmg="target/aarch64-apple-darwin/release/bundle/dmg/RecoGUI_${VERSION}_aarch64.dmg"
-          gh release create "$RELEASE_TAG" "$dmg" --verify-tag --generate-notes --title "RecoGUI $RELEASE_TAG"
+          gh release create "$RELEASE_TAG" "$dmg" --verify-tag --notes-file release/notes.md --title "RecoGUI $RELEASE_TAG"
