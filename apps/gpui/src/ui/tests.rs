@@ -447,6 +447,38 @@ async fn live_segments_leave_a_reader_scrolled_away_in_place(cx: &mut TestAppCon
     })
     .unwrap();
 }
+#[gpui_kit::test]
+async fn transcript_scrollbar_covers_full_viewport_and_all_segments(cx: &mut TestAppContext) {
+    let (_dir, w, v) = open_transcript(cx, 600).await;
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.render_frame(cx);
+        let viewport = w.find("segments").bounds();
+        let state = v.read(cx).transcript_list.state();
+        assert_eq!(
+            state.item_count(),
+            600,
+            "repeated frames must not duplicate rows inside ListState"
+        );
+        let list_bounds = state.viewport_bounds();
+        assert!(
+            (list_bounds.size.width - viewport.size.width).abs() <= px(1.),
+            "the virtualized list must fill the scroll pane width so the scrollbar aligns"
+        );
+        let max_offset = state.max_offset_for_scrollbar().y;
+        assert!(
+            max_offset > px(20_000.),
+            "unmeasured rows must contribute to scrollbar height from the first frame, got {max_offset:?}"
+        );
+        state.set_offset_from_scrollbar(point(px(0.), -max_offset));
+        w.render_frame(cx);
+        assert!(
+            w.try_find(("segment", 599usize)).is_some(),
+            "dragging the scrollbar to the bottom must reach the last segment"
+        );
+    })
+    .unwrap();
+}
 
 /// Applies the live event a running session emits for its next segment.
 fn commit_segment(w: &mut Window, cx: &mut App, view: Entity<Desktop>, index: u32) {

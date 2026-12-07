@@ -26,7 +26,7 @@ pub(super) struct TranscriptList {
 impl TranscriptList {
     pub(super) fn new() -> Self {
         Self {
-            state: ListState::new(0, ListAlignment::Top, px(400.)),
+            state: ListState::new(0, ListAlignment::Top, px(400.)).measure_all(),
             synced: None,
             visible: Vec::new(),
             pinned: false,
@@ -35,19 +35,21 @@ impl TranscriptList {
     /// Rebuilds the row mapping for this frame.
     fn sync(&mut self, session: &str, query: &str, visible: Vec<usize>) {
         let count = visible.len();
+        let prev_count = self.state.item_count();
         // The rows the reader asked for are known from here on.
         let pinned = std::mem::take(&mut self.pinned);
         let rebuilt = self
             .synced
             .as_ref()
-            .is_none_or(|(s, q)| s != session || q != query);
+            .is_none_or(|(s, q)| s != session || q != query)
+            || (prev_count == 0 && count > 0);
         if rebuilt {
             self.synced = Some((session.to_owned(), query.to_owned()));
             if pinned {
                 self.state.reset(count);
                 self.state.set_follow_mode(FollowMode::Tail);
             } else if count == 0 {
-                self.state.reset(count);
+                self.state.reset(0);
                 self.state.set_follow_mode(FollowMode::Normal);
             } else {
                 // Tail mode lets the reader resume following by scrolling back
@@ -57,10 +59,10 @@ impl TranscriptList {
                 self.state.pause_following_tail();
                 self.state.reset(count);
             }
-        } else if count > self.visible.len() {
-            let start = self.visible.len();
-            self.state.splice(start..start, count - start);
-        } else if count < self.visible.len() {
+        } else if count > prev_count {
+            self.state
+                .splice(prev_count..prev_count, count - prev_count);
+        } else if count < prev_count {
             self.state.reset(count);
         }
         self.visible = visible;
@@ -80,6 +82,10 @@ impl TranscriptList {
     pub(super) fn scroll_to_bottom(&mut self) {
         self.pinned = true;
         self.state.set_follow_mode(FollowMode::Tail);
+    }
+    #[cfg(test)]
+    pub(super) fn state(&self) -> ListState {
+        self.state.clone()
     }
 }
 
@@ -1257,11 +1263,7 @@ impl Desktop {
                 self.transcript_list.state.clone(),
                 move |row, window, cx| render_row(row, window, cx),
             )
-            .w_full()
-            .h_full()
-            .max_w(px(820.))
-            .px_8()
-            .py_6()
+            .size_full()
             .into_any_element()
         };
         d = d.child(
@@ -1327,57 +1329,68 @@ impl Desktop {
                     )
                 }));
         }
+        let is_first = row == 0;
+        let is_last = row + 1 == self.transcript_list.visible.len();
         let group: SharedString = format!("segment-{index}").into();
         div()
-            .id(("segment", index))
-            .group(group.clone())
-            .pb_5()
+            .w_full()
+            .when(is_first, |d| d.pt_6())
             .child(
                 div()
-                    .h_flex()
-                    .items_start()
+                    .id(("segment", index))
+                    .group(group.clone())
                     .w_full()
-                    .gap_6()
+                    .max_w(px(820.))
+                    .px_8()
+                    .when(is_last, |d| d.pb_6())
+                    .when(!is_last, |d| d.pb_5())
                     .child(
                         div()
-                            .w(px(52.))
-                            .flex_shrink_0()
-                            .pt(px(3.))
-                            .text_xs()
-                            .text_color(theme::muted())
-                            .child(format_timestamp(seg.start_ms)),
-                    )
-                    .child(
-                        div()
-                            .id(("segment-text", index))
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(14.5))
-                            .line_height(px(26.))
-                            .text_color(theme::ink())
-                            .child(content)
-                            .test_support(),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .opacity(0.0)
-                            .group_hover(group, |style| style.opacity(1.0))
+                            .h_flex()
+                            .items_start()
+                            .w_full()
+                            .gap_6()
                             .child(
-                                self.button(
-                                    ("copy-line", index),
-                                    "コピー",
-                                    true,
-                                    cx,
-                                    move |s, _, cx| s.copy(text.clone(), cx),
-                                )
-                                .h(px(22.))
-                                .px_2()
-                                .text_size(px(11.)),
+                                div()
+                                    .w(px(52.))
+                                    .flex_shrink_0()
+                                    .pt(px(3.))
+                                    .text_xs()
+                                    .text_color(theme::muted())
+                                    .child(format_timestamp(seg.start_ms)),
+                            )
+                            .child(
+                                div()
+                                    .id(("segment-text", index))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(14.5))
+                                    .line_height(px(26.))
+                                    .text_color(theme::ink())
+                                    .child(content)
+                                    .test_support(),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .opacity(0.0)
+                                    .group_hover(group, |style| style.opacity(1.0))
+                                    .child(
+                                        self.button(
+                                            ("copy-line", index),
+                                            "コピー",
+                                            true,
+                                            cx,
+                                            move |s, _, cx| s.copy(text.clone(), cx),
+                                        )
+                                        .h(px(22.))
+                                        .px_2()
+                                        .text_size(px(11.)),
+                                    ),
                             ),
-                    ),
+                    )
+                    .test_support(),
             )
-            .test_support()
             .into_any_element()
     }
     fn export_panel(&self, cx: &Context<Self>) -> Div {
