@@ -1,0 +1,154 @@
+use super::{Desktop, install_keys};
+use crate::{core_bridge::CoreBridge, paths::AppPaths, preferences::PreferenceStore};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions,
+    component::WindowExt as _,
+    px, size,
+    test::{TestAppContextExt as _, TestWindowExt as _},
+};
+use std::time::Duration;
+
+async fn open(cx: &mut TestAppContext) -> (tempfile::TempDir, AnyWindowHandle, Entity<Desktop>) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        database: dir.path().join("history.sqlite3"),
+        ui_preferences: dir.path().join("prefs.json"),
+        vad_asset: dir.path().join("unused.onnx"),
+    };
+    let bridge = CoreBridge::start(&paths).unwrap();
+    let prefs = PreferenceStore::new(paths.ui_preferences);
+    let (window, view) = cx
+        .update(|cx| {
+            gpui_kit::init(cx);
+            install_keys(cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(1120.), px(720.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                move |w, cx| cx.new(|cx| Desktop::new(bridge, prefs, w, cx)),
+            )
+        })
+        .await
+        .unwrap();
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| view.read(cx).ready)
+        .await;
+    (dir, window, view)
+}
+#[gpui_kit::test]
+async fn history_accepts_japanese_text(cx: &mut TestAppContext) {
+    let (_dir, w, view) = open(cx).await;
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("history-search", cx);
+        w.input("会議", cx);
+        assert_eq!(w.find("history-search").value(), Some("会議"));
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(view.read(cx).query.query.as_deref(), Some("会議")));
+}
+#[gpui_kit::test]
+async fn new_session_without_model_offers_settings(cx: &mut TestAppContext) {
+    let (_dir, w, _view) = open(cx).await;
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("new", cx);
+        assert!(w.has_active_dialog(cx));
+        w.render_frame(cx);
+        w.click("open-settings", cx);
+        assert!(w.has_active_dialog(cx));
+        w.press("escape", cx);
+        assert!(!w.has_active_dialog(cx));
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+async fn export_only_close_can_be_canceled(cx: &mut TestAppContext) {
+    use reco_core::api_types::AppEvent;
+    let (_dir, w, v) = open(cx).await;
+    cx.update_window(w, |_, w, cx| {
+        v.update(cx, |s, cx| {
+            s.ingest(
+                AppEvent::CloseConfirmationRequired {
+                    sequence: "1".into(),
+                    active_session_id: None,
+                    active_export_ids: vec!["job".into()],
+                },
+                w,
+                cx,
+            )
+        });
+        w.render_frame(cx);
+        w.click("close-cancel", cx);
+        assert!(!w.has_active_dialog(cx));
+        assert!(!v.read(cx).closing)
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+async fn filtered_transcript_copies_only_matching_lines(cx: &mut TestAppContext) {
+    let (_dir, w, v) = open(cx).await;
+    let detail = serde_json::from_value(serde_json::json!({
+        "id": "one", "title": "テスト", "status": "completed", "startedAt": "2025-01-01T00:00:00Z",
+        "durationMs": 2000, "inputKind": "file", "inputName": "test.wav", "detectedLanguages": ["ja"],
+        "model": {"repoId": "repo"}, "rowVersion": "1", "segmentCount": 2, "recognizedSegmentCount": 2,
+        "characterCount": 5, "resumeMode": "none", "segments": [
+            {"index":0,"startMs":0,"endMs":1000,"splitReason":"silence","language":"ja","text":"日本語"},
+            {"index":1,"startMs":1000,"endMs":2000,"splitReason":"endOfInput","language":"ja","text":"英語"}
+        ]
+    })).unwrap();
+    v.update(cx, |s, cx| {
+        s.sessions.merge_detail(detail).unwrap();
+        s.selected = vec!["one".into()];
+        cx.notify()
+    });
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("copy-transcript", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+            Some("日本語\n英語")
+        );
+        w.click("transcript-search", cx);
+        w.input("日本", cx);
+        w.click("copy-transcript", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+            Some("日本語")
+        );
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+async fn force_close_dialog_can_be_canceled(cx: &mut TestAppContext) {
+    use reco_core::api_types::{AppError, AppErrorCode, AppEvent};
+    let (_dir, w, v) = open(cx).await;
+    cx.update_window(w, |_, w, cx| {
+        v.update(cx, |s, cx| {
+            s.ingest(
+                AppEvent::CloseForceRequired {
+                    sequence: "1".into(),
+                    active_session_id: Some("session-1".into()),
+                    error: AppError {
+                        code: AppErrorCode::Internal,
+                        message: "停止タイムアウト".into(),
+                        recoverable: false,
+                    },
+                },
+                w,
+                cx,
+            )
+        });
+        w.render_frame(cx);
+        assert!(w.has_active_dialog(cx));
+        w.click("close-cancel", cx);
+        assert!(!w.has_active_dialog(cx));
+        assert!(!v.read(cx).closing);
+    })
+    .unwrap();
+}

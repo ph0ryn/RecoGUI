@@ -164,7 +164,7 @@ impl SessionStore {
                 summary: current.summary.clone(),
                 row_version: current.row_version.clone(),
                 segments: merged_segments(&current.segments, detail.segments),
-                segments_loaded: true,
+                segments_loaded: current.segments_loaded || detail.next_segment_offset.is_none(),
             },
             Some(current) => {
                 let segments = if row_version == current.row_version {
@@ -176,7 +176,7 @@ impl SessionStore {
                     summary: detail.summary,
                     row_version,
                     segments,
-                    segments_loaded: true,
+                    segments_loaded: detail.next_segment_offset.is_none(),
                 }
             }
         };
@@ -394,7 +394,7 @@ fn entity_from_detail(detail: SessionDetail, row_version: DecimalString) -> Sess
         summary: detail.summary,
         row_version,
         segments: sorted_segments(detail.segments),
-        segments_loaded: true,
+        segments_loaded: detail.next_segment_offset.is_none(),
     }
 }
 
@@ -473,6 +473,18 @@ mod tests {
         let mut store = SessionStore::new();
         store.merge_summary(summary).unwrap();
         store
+    }
+
+    #[test]
+    fn snapshot_with_more_segments_requires_detail_loading() {
+        let mut store = SessionStore::new();
+        let mut page = detail(
+            summary("a", SessionStatus::Running, "1", 2),
+            vec![segment(0, "先頭")],
+        );
+        page.next_segment_offset = Some(1);
+        store.merge_detail(page).unwrap();
+        assert!(!store.get("a").unwrap().segments_loaded);
     }
 
     #[test]

@@ -27,7 +27,7 @@ time = { workspace = true }
 block2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-app-kit = { workspace = true, features = ["NSRunningApplication"] }
-objc2-foundation = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSDate", "NSTimeZone"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

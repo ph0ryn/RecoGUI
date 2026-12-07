@@ -1,0 +1,541 @@
+//! Window controller. Only the Tokio runtime executes core commands; their results are
+//! delivered to the window on the GPUI foreground executor.
+mod commands;
+mod dialogs;
+mod panes;
+#[cfg(test)]
+mod tests;
+use crate::{
+    core_bridge::CoreBridge,
+    preferences::{PreferenceStore, UiPreferences},
+    state::*,
+};
+use gpui_kit::{
+    base::StyledExt as _,
+    component::{
+        ActiveTheme as _, Disableable as _, WindowExt as _,
+        button::Button,
+        input::{Input, InputEvent, InputState},
+        resizable::{h_resizable, resizable_panel},
+    },
+    prelude::*,
+    *,
+};
+use reco_core::{ApplicationCore, api_types::*, application_core::error::CoreError};
+use std::future::Future;
+
+/// Show the window before opening the database. Startup errors remain visible even if
+/// there is no core handle with which to construct the normal desktop.
+pub(super) enum Startup {
+    Pending,
+    Failed(String),
+    Ready(Entity<Desktop>),
+}
+
+impl Startup {
+    pub(super) fn new(
+        paths: crate::paths::AppPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let prefs = PreferenceStore::new(paths.ui_preferences.clone());
+        let job = cx.background_spawn(async move { CoreBridge::start(&paths) });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |state, w, cx| {
+                *state = match result {
+                    Ok(bridge) => {
+                        crate::system_sleep::install(bridge.core().clone(), bridge.handle());
+                        Self::Ready(cx.new(|cx| Desktop::new(bridge, prefs, w, cx)))
+                    }
+                    Err(e) => Self::Failed(e.to_string()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        Self::Pending
+    }
+}
+
+impl Render for Startup {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        match self {
+            Self::Ready(view) => view.clone().into_any_element(),
+            Self::Pending => div()
+                .p_4()
+                .child("RecoGUI · エンジンを起動しています…")
+                .into_any_element(),
+            Self::Failed(e) => div()
+                .p_4()
+                .v_flex()
+                .child("RecoGUI · エンジンを起動できませんでした")
+                .child(e.clone())
+                .into_any_element(),
+        }
+    }
+}
+
+actions!(
+    recogui,
+    [
+        Record,
+        Import,
+        FindTranscript,
+        FindHistory,
+        Export,
+        DeleteSessions,
+        Settings,
+        Quit
+    ]
+);
+pub(super) fn install_keys(cx: &mut App) {
+    let context = Some("RecoGUI");
+    cx.bind_keys([
+        KeyBinding::new("cmd-n", Record, context),
+        KeyBinding::new("cmd-shift-n", Import, context),
+        KeyBinding::new("cmd-f", FindTranscript, context),
+        KeyBinding::new("cmd-shift-f", FindHistory, context),
+        KeyBinding::new("cmd-s", Export, context),
+        KeyBinding::new("cmd-backspace", DeleteSessions, context),
+        KeyBinding::new("cmd-,", Settings, context),
+        KeyBinding::new("cmd-q", Quit, None),
+    ]);
+    cx.set_menus(vec![
+        Menu {
+            disabled: false,
+            name: "RecoGUI".into(),
+            items: vec![
+                MenuItem::action("設定…", Settings),
+                MenuItem::action("終了", Quit),
+            ],
+        },
+        Menu {
+            disabled: false,
+            name: "ファイル".into(),
+            items: vec![
+                MenuItem::action("マイクで録音", Record),
+                MenuItem::action("音声ファイルを選択…", Import),
+                MenuItem::action("Export…", Export),
+                MenuItem::action("完全削除…", DeleteSessions),
+            ],
+        },
+        Menu {
+            disabled: false,
+            name: "検索".into(),
+            items: vec![
+                MenuItem::action("本文内検索", FindTranscript),
+                MenuItem::action("履歴検索", FindHistory),
+            ],
+        },
+    ]);
+}
+
+pub(super) struct Desktop {
+    runtime: tokio::runtime::Runtime,
+    core: ApplicationCore,
+    window: AnyWindowHandle,
+    buffer: EventBuffer<AppEvent>,
+    syncing: bool,
+    ready: bool,
+    fatal: Option<String>,
+    toast: Option<String>,
+    sessions: SessionStore,
+    queue: QueueStore,
+    model: Option<ModelState>,
+    exports: ExportTracker,
+    preferences: UiPreferences,
+    storage: PreferenceStore,
+    search: Entity<InputState>,
+    transcript: Entity<InputState>,
+    rename: Entity<InputState>,
+    focus: FocusHandle,
+    query: HistoryQuery,
+    visible: Vec<String>,
+    next: Option<String>,
+    generation: u64,
+    selected: Vec<String>,
+    anchor: Option<String>,
+    loading_detail: Option<(String, String)>,
+    models: Vec<CachedModelRevision>,
+    devices: Vec<AudioInput>,
+    format: ExportFormat,
+    scroll: ScrollHandle,
+    starting: bool,
+    closing: bool,
+    _subscriptions: Vec<Subscription>,
+    _pump: Task<()>,
+}
+impl Desktop {
+    pub(super) fn new(
+        bridge: CoreBridge,
+        storage: PreferenceStore,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (runtime, core, mut events) = bridge.into_parts();
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder("履歴を検索"));
+        let transcript = cx.new(|cx| InputState::new(w, cx).placeholder("本文内を検索"));
+        let rename = cx.new(|cx| InputState::new(w, cx));
+        let subs = vec![
+            cx.subscribe_in(
+                &search,
+                w,
+                |this: &mut Self, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let s = input.read(cx).value().to_string();
+                        this.query.query = (!s.trim().is_empty()).then_some(s);
+                        this.history(false, cx);
+                    }
+                },
+            ),
+            cx.subscribe(&transcript, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.observe_window_activation(w, |this, w, cx| {
+                if w.is_window_active() && !this.syncing {
+                    this.sync(0, cx);
+                }
+            }),
+        ];
+        let view = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            let _ = view.update(cx, |s, cx| s.request_close(w, cx));
+            false
+        });
+        let pump = cx.spawn_in(w, async move |this, cx| {
+            while let Some(e) = events.recv().await {
+                if this
+                    .update_in(cx, |s, w, cx| {
+                        s.ingest(e, w, cx);
+                        cx.notify()
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let focus = cx.focus_handle();
+        focus.focus(w, cx);
+        let mut s = Self {
+            runtime,
+            core,
+            window: w.window_handle(),
+            buffer: Default::default(),
+            ready: false,
+            syncing: false,
+            fatal: None,
+            toast: None,
+            sessions: Default::default(),
+            queue: Default::default(),
+            model: None,
+            exports: Default::default(),
+            preferences: storage.load(),
+            storage,
+            search,
+            transcript,
+            rename,
+            focus,
+            query: HistoryQuery {
+                cursor: None,
+                query: None,
+                statuses: vec![],
+                input_kinds: vec![],
+                sort: HistorySort::Newest,
+                limit: 50,
+            },
+            visible: vec![],
+            next: None,
+            generation: 0,
+            selected: vec![],
+            anchor: None,
+            loading_detail: None,
+            models: vec![],
+            devices: vec![],
+            format: ExportFormat::TimestampedTxt,
+            scroll: ScrollHandle::new(),
+            starting: false,
+            closing: false,
+            _subscriptions: subs,
+            _pump: pump,
+        };
+        s.sync(0, cx);
+        s
+    }
+    fn task<T: Send + 'static>(
+        &self,
+        job: impl Future<Output = T> + Send + 'static,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let job = self.runtime.spawn(job);
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = window.update(cx, |_, w, cx| {
+                this.update(cx, |s, cx| {
+                    match result {
+                        Ok(v) => done(s, v, w, cx),
+                        Err(e) => s.fatal = Some(e.to_string()),
+                    }
+                    cx.notify()
+                })
+            });
+        })
+        .detach();
+    }
+    fn save(&mut self) {
+        if let Err(e) = self.storage.save(&self.preferences) {
+            self.toast = Some(e.to_string())
+        }
+    }
+    fn sync(&mut self, attempt: u8, cx: &mut Context<Self>) {
+        self.syncing = true;
+        if attempt == 0 && self.buffer.buffered_len() == 0 {
+            self.buffer = EventBuffer::new();
+        }
+        let c = self.core.clone();
+        self.task(
+            async move { c.app_snapshot().await },
+            cx,
+            move |s, result, w, cx| {
+                s.syncing = false;
+                let result = (|| -> Result<(), String> {
+                    let snap = result.map_err(|e| e.to_string())?;
+                    let batch = s
+                        .buffer
+                        .snapshot_taken(&snap.sequence)
+                        .map_err(|e| e.to_string())?;
+                    if !batch.contiguous {
+                        if attempt >= 2 {
+                            return Err(
+                                "イベントの連番が一致しません。アプリを再起動してください。".into(),
+                            );
+                        }
+                        s.sync(attempt + 1, cx);
+                        return Ok(());
+                    }
+                    s.sessions.clear();
+                    s.page(snap.history, false)?;
+                    if let Some(d) = snap.active_session {
+                        s.sessions.merge_detail(d).map_err(|e| e.to_string())?;
+                    }
+                    s.queue.apply(snap.queue).map_err(|e| e.to_string())?;
+                    s.model = Some(snap.model);
+                    if !s.ready {
+                        s.selected = s
+                            .preferences
+                            .last_session_id
+                            .clone()
+                            .or_else(|| s.sessions.active_session_id().map(str::to_owned))
+                            .into_iter()
+                            .collect();
+                    }
+                    s.ready = true;
+                    s.fatal = None;
+                    s.generation += 1;
+                    for event in batch.events {
+                        s.buffer.push(event.clone()).map_err(|e| e.to_string())?;
+                        s.apply(event, w, cx)?;
+                    }
+                    if !s.default_query() {
+                        s.history(false, cx)
+                    }
+                    s.load_detail(cx);
+                    Ok(())
+                })();
+                if let Err(e) = result {
+                    s.fatal = Some(e)
+                }
+            },
+        );
+    }
+    fn ingest(&mut self, e: AppEvent, w: &mut Window, cx: &mut Context<Self>) {
+        // These events have no representation in AppSnapshot and must survive resynchronization.
+        match &e {
+            AppEvent::CloseConfirmationRequired { .. } => self.close_dialog(None, w, cx),
+            AppEvent::CloseForceRequired { error, .. } => {
+                self.close_dialog(Some(error.message.clone()), w, cx)
+            }
+            AppEvent::ExportProgress { progress, .. } => self.exports.on_progress(progress.clone()),
+            AppEvent::ExportFinished { result, .. } => self.exports.on_finished(result.clone()),
+            AppEvent::NotificationError { error, .. } => self.toast = Some(error.message.clone()),
+            _ => {}
+        }
+        match self.buffer.push(e.clone()) {
+            Ok(PushOutcome::Applied) => {
+                if let Err(e) = self.apply(e, w, cx) {
+                    self.fatal = Some(e)
+                }
+            }
+            Ok(PushOutcome::Buffered) if !self.syncing && self.fatal.is_none() => self.sync(0, cx),
+            Err(e) => self.fatal = Some(e.to_string()),
+            _ => {}
+        }
+    }
+    fn apply(
+        &mut self,
+        e: AppEvent,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match e {
+            AppEvent::QueueChanged { queue, .. } => {
+                self.queue.apply(queue).map_err(|e| e.to_string())?;
+            }
+            AppEvent::ModelChanged { model, .. } => self.model = Some(model),
+            e => {
+                let refresh = matches!(
+                    e,
+                    AppEvent::SessionsDeleted { .. } | AppEvent::SessionUpserted { .. }
+                );
+                if let AppEvent::SessionsDeleted { session_ids, .. } = &e {
+                    self.selected.retain(|id| !session_ids.contains(id));
+                    self.visible.retain(|id| !session_ids.contains(id));
+                    self.persist_selection();
+                }
+                if let AppEvent::SegmentCommitted { session_id, .. } = &e
+                    && self.selected.first() == Some(session_id)
+                    && self.at_bottom()
+                {
+                    self.scroll.scroll_to_bottom();
+                }
+                self.sessions.apply_event(e).map_err(|e| e.to_string())?;
+                if refresh {
+                    self.history(false, cx);
+                    self.load_detail(cx)
+                }
+            }
+        }
+        Ok(())
+    }
+    fn persist_selection(&mut self) {
+        self.preferences.last_session_id = self.selected.first().cloned();
+        self.save()
+    }
+    fn at_bottom(&self) -> bool {
+        self.scroll.max_offset().y + self.scroll.offset().y <= px(80.)
+    }
+    fn default_query(&self) -> bool {
+        self.query.query.is_none()
+            && self.query.statuses.is_empty()
+            && self.query.input_kinds.is_empty()
+            && matches!(self.query.sort, HistorySort::Newest)
+    }
+    fn page(&mut self, page: HistoryPage, append: bool) -> Result<(), String> {
+        if !append {
+            self.visible.clear()
+        }
+        for row in page.items {
+            if !self.visible.contains(&row.id) {
+                self.visible.push(row.id.clone())
+            }
+            self.sessions
+                .merge_summary(row)
+                .map_err(|e| e.to_string())?
+        }
+        self.next = page.next_cursor;
+        Ok(())
+    }
+    fn history(&mut self, append: bool, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        let mut q = self.query.clone();
+        q.cursor = if append { self.next.clone() } else { None };
+        let c = self.core.clone();
+        self.task(async move { c.history(q).await }, cx, move |s, r, _, _| {
+            if s.generation == generation
+                && let Err(e) = r.map_err(|e| e.to_string()).and_then(|p| s.page(p, append))
+            {
+                s.toast = Some(e)
+            }
+        });
+    }
+    fn load_detail(&mut self, cx: &mut Context<Self>) {
+        let [id] = self.selected.as_slice() else {
+            return;
+        };
+        let entity = self.sessions.get(id);
+        if entity.is_some_and(|e| e.segments_loaded) {
+            return;
+        }
+        let version = entity.map(|e| e.summary.row_version.clone());
+        let key = (id.clone(), version.clone().unwrap_or_default());
+        if self.loading_detail.as_ref() == Some(&key) {
+            return;
+        }
+        self.loading_detail = Some(key.clone());
+        let id = id.clone();
+        let c = self.core.clone();
+        self.task(
+            async move {
+                let mut q = HistoryDetailQuery {
+                    session_id: id,
+                    segment_offset: 0,
+                    segment_limit: 500,
+                    expected_row_version: version,
+                };
+                let mut detail = c.history_get(q.clone()).await?;
+                q.expected_row_version = Some(detail.summary.row_version.clone());
+                while let Some(offset) = detail.next_segment_offset {
+                    q.segment_offset = offset;
+                    let page = c.history_get(q.clone()).await?;
+                    detail.segments.extend(page.segments);
+                    detail.next_segment_offset = page.next_segment_offset;
+                }
+                Ok::<_, CoreError>(detail)
+            },
+            cx,
+            move |s, r, _, cx| {
+                if s.loading_detail.as_ref() != Some(&key) {
+                    return;
+                }
+                s.loading_detail = None;
+                if !matches!(s.selected.as_slice(), [id] if id == &key.0) {
+                    return;
+                }
+                match r {
+                    Ok(d) => {
+                        if let Err(e) = s.sessions.reconcile_detail(d) {
+                            s.fatal = Some(e.to_string())
+                        }
+                        s.load_detail(cx)
+                    }
+                    Err(e) => {
+                        if matches!(e, CoreError::NotFound { .. }) {
+                            s.selected.clear();
+                            s.persist_selection()
+                        }
+                        s.toast = Some(e.to_string())
+                    }
+                }
+            },
+        );
+    }
+    fn running(&self) -> bool {
+        self.starting || self.sessions.active().is_some() || self.queue.auto_advance_enabled()
+    }
+    fn ready_model(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|m| m.status == ModelStatus::Ready)
+    }
+    fn model_label(&self) -> String {
+        let Some(m) = &self.model else {
+            return "モデルを確認中".into();
+        };
+        let state = match m.status {
+            ModelStatus::Checking => "確認中",
+            ModelStatus::Ready => "準備完了",
+            ModelStatus::Unavailable => "利用不可",
+            ModelStatus::Error => "エラー",
+            ModelStatus::Unselected => "未選択",
+        };
+        format!(
+            "モデル: {state} {}",
+            m.selected
+                .as_ref()
+                .map(|r| r.repo_id.as_str())
+                .unwrap_or_default()
+        )
+    }
+}
